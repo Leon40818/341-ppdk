@@ -103,10 +103,8 @@ function LearningHost({
         </Notice>
       ) : (
         <LearningSupports
-          sound={false}
           helpUsed={outcome.hinted || outcome.demonstrated}
           disabled={terminal}
-          onReplay={noAction}
           onHelp={() => event({ kind: ordering ? 'DEMO_REVEALED' : 'HINT_REVEALED' })}
           onBreak={noAction}
         />
@@ -166,14 +164,7 @@ export const Cmp11PauseStopGate: Story = { render: () => <PauseHost /> };
 export const Cmp07LearnerDisabled: Story = {
   render: () => (
     <PageFrame className="learner-main">
-      <LearningSupports
-        sound={false}
-        helpUsed={false}
-        disabled
-        onReplay={noAction}
-        onHelp={noAction}
-        onBreak={noAction}
-      />
+      <LearningSupports helpUsed={false} disabled onHelp={noAction} onBreak={noAction} />
       <p role="status">Saving on this device…</p>
     </PageFrame>
   ),

@@ -13,16 +13,19 @@ import {
   type Draft,
   type EventInput,
 } from './draft';
-import { playAudio, stopAudio } from '../../media/audio';
+import { playAudio, primeAudioGesture, stopAudio } from '../../media/audio';
 import { navigate } from '../../routes/navigation';
 import { useNavigationGuard } from '../../routes/useNavigationGuard';
 import { acquireLearningLock } from '../../storage/learning-lock';
-import { beginAdultHelp } from '../../storage/session-handover';
+import {
+  beginAdultHelp,
+  consumeResumedAttempt,
+  markResumedAttempt,
+} from '../../storage/session-handover';
 import { useSound } from './useSound';
 
-const freshAttempts = new Set<string>();
 export function markFreshAttempt(attemptId: string) {
-  freshAttempts.add(attemptId);
+  markResumedAttempt(attemptId);
 }
 export function useLearning(attemptId: string, local: LocalContext) {
   const sound = useSound(local);
@@ -43,6 +46,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
   const activeStart = useRef(performance.now());
   const alive = useRef(true);
   const replaying = useRef(false);
+  const autoPlayedAttempt = useRef<string | undefined>(undefined);
   useNavigationGuard(
     () => !leaving.current && (writing.current || !!candidate.current),
     () => setError('This change is not confirmed locally. Keep this page open and retry saving.'),
@@ -72,7 +76,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
     let active = true;
     alive.current = true;
     leaving.current = false;
-    const fresh = freshAttempts.has(attemptId);
+    autoPlayedAttempt.current = undefined;
     void (async () => {
       await acquireLearningLock(local.info.contextId);
       if (!active) return;
@@ -85,10 +89,10 @@ export function useLearning(attemptId: string, local: LocalContext) {
         navigate('/learn/result/' + stored.envelope.attemptId, true);
         return;
       }
+      const fresh = consumeResumedAttempt(attemptId);
       const restored = { ...stored, paused: !fresh };
       await saveDraft(restored, local);
       if (active) {
-        freshAttempts.delete(attemptId);
         activeStart.current = performance.now();
         adopt(restored);
         setSaved(true);
@@ -103,6 +107,23 @@ export function useLearning(attemptId: string, local: LocalContext) {
       stopAudio();
     };
   }, [attemptId, local.info.contextId]);
+  useEffect(() => {
+    if (
+      !draft ||
+      !item ||
+      draft.index !== 0 ||
+      draft.paused ||
+      draft.terminal ||
+      terminal ||
+      block ||
+      !sound.ready
+    )
+      return;
+    if (autoPlayedAttempt.current === attemptId) return;
+    autoPlayedAttempt.current = attemptId;
+    if (!sound.enabled) return;
+    void playAudio(item.instructionAudioUrl).catch(() => undefined);
+  }, [attemptId, block, draft, item, sound.enabled, sound.ready, terminal]);
   const hideHandlerRef = useRef<() => void>(() => undefined);
   hideHandlerRef.current = () => {
     if (!document.hidden) return;
@@ -286,6 +307,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
   function resume() {
     const value = current.current;
     if (!value || value.terminal || writing.current || candidate.current || block) return;
+    if (sound.enabled) primeAudioGesture();
     pauseRequested.current = false;
     void commit({ ...value, paused: false });
   }
@@ -333,7 +355,113 @@ export function useLearning(attemptId: string, local: LocalContext) {
       ),
     );
   }
-  async function replay(allowEnable = false) {
+  async function playCueAudio(audioUrl: string, itemIndex: number, emitReplay: boolean) {
+    if (!sound.enabled || !sound.ready || replaying.current) return;
+    replaying.current = true;
+    try {
+      await playAudio(audioUrl);
+      const latest = current.current;
+      if (
+        !alive.current ||
+        !latest ||
+        latest.index !== itemIndex ||
+        latest.paused ||
+        latest.terminal
+      )
+        return;
+      if (isItemTerminal(latest)) return;
+      if (emitReplay) event({ kind: 'REPLAY' });
+      setAudioError('');
+    } catch (err) {
+      if (alive.current && !(err instanceof DOMException && err.name === 'AbortError'))
+        setAudioError('Sound could not play. Pictures and words are still available.');
+    } finally {
+      replaying.current = false;
+    }
+  }
+  async function help() {
+    const value = current.current;
+    const currentActivity = value ? activeActivityFor(value) : undefined;
+    const currentItem = currentActivity?.items[value?.index ?? 0];
+    if (
+      !value ||
+      value.paused ||
+      value.terminal ||
+      !currentActivity ||
+      !currentItem ||
+      writing.current ||
+      candidate.current ||
+      block
+    )
+      return;
+    const currentOutcome = replayItem(
+      currentItem,
+      value.envelope.items[value.index],
+      local.bundle.settings.optionCount,
+    );
+    if (isTerminal(currentOutcome.outcome)) return;
+    if (currentItem.type === 'SELECT_ONE') {
+      if (!currentOutcome.hinted) {
+        try {
+          const hintedDraft = appendEvent(
+            value,
+            currentActivity,
+            { kind: 'HINT_REVEALED' },
+            value.paused ? 0 : elapsed(),
+            local.bundle.settings.optionCount,
+          );
+          hintedDraft.helpStep = 1;
+          activeStart.current = performance.now();
+          adopt(hintedDraft);
+          const ok = await commit(hintedDraft);
+          if (ok) void playCueAudio(currentItem.instructionAudioUrl, hintedDraft.index, false);
+        } catch (err) {
+          if (err instanceof LearningBudgetReached) {
+            setBlock('budget');
+            pause();
+          } else {
+            setError(err instanceof Error ? err.message : 'Help could not be recorded.');
+          }
+        }
+        return;
+      }
+      if ((value.helpStep ?? 2) < 2) {
+        const nextDraft = withTime({ ...value, helpStep: 2 });
+        adopt(nextDraft);
+        void commit(nextDraft);
+      }
+      return;
+    }
+    if (currentOutcome.demonstrated) return;
+    if ((value.helpStep ?? 0) === 0) {
+      const nextDraft = withTime({ ...value, helpStep: 1 });
+      adopt(nextDraft);
+      const ok = await commit(nextDraft);
+      if (ok) void playCueAudio(currentItem.instructionAudioUrl, nextDraft.index, true);
+      return;
+    }
+    try {
+      const demoDraft = appendEvent(
+        value,
+        currentActivity,
+        { kind: 'DEMO_REVEALED' },
+        value.paused ? 0 : elapsed(),
+        local.bundle.settings.optionCount,
+      );
+      demoDraft.helpStep = 2;
+      activeStart.current = performance.now();
+      adopt(demoDraft);
+      void commit(demoDraft);
+    } catch (err) {
+      if (err instanceof LearningBudgetReached) {
+        setBlock('budget');
+        pause();
+      } else {
+        setError(err instanceof Error ? err.message : 'Example could not be recorded.');
+      }
+    }
+  }
+  async function replay() {
     const value = current.current;
     const currentActivity = value ? activeActivityFor(value) : undefined;
     const currentItem = currentActivity?.items[value?.index ?? 0];
@@ -350,10 +478,10 @@ export function useLearning(attemptId: string, local: LocalContext) {
     )
       return;
     if (!sound.enabled) {
-      if (!allowEnable) return;
-      const turnedOn = await sound.enable();
-      if (!turnedOn) return;
-    } else if (!sound.ready) {
+      sound.remindMuted();
+      return;
+    }
+    if (!sound.ready) {
       return;
     }
     const index = value.index;
@@ -404,6 +532,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
     },
     choose,
     event,
+    help,
     pause,
     resume,
     next,
@@ -414,6 +543,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
     teacher: async () => {
       const value = current.current;
       if (!value || writing.current || candidate.current) return;
+      const currentActivity = activeActivityFor(value);
       setHandoverBusy(true);
       setTeacherError('');
       stopAudio();
@@ -421,7 +551,14 @@ export function useLearning(attemptId: string, local: LocalContext) {
       if (await commit(withTime({ ...value, paused: true }))) {
         writing.current = true;
         try {
-          await beginAdultHelp(local);
+          await beginAdultHelp(local, {
+            originReason: 'attempt_pause',
+            returnPath: '/learn/attempt/' + value.envelope.attemptId,
+            activityId: currentActivity?.id,
+            activityTitle: currentActivity?.title,
+            itemIndex: value.index + 1,
+            itemCount: currentActivity?.itemCount,
+          });
         } catch (e) {
           if (alive.current)
             setTeacherError(

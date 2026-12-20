@@ -17,7 +17,8 @@ import { useQuery } from '../../api/useQuery';
 import { orderedPlan } from './plan';
 import { createDraft, type Draft } from './draft';
 import { markFreshAttempt } from './useLearning';
-import { learnerCopy, resolveLearnerLocale } from './learner-copy';
+import { primeAudioGesture } from '../../media/audio';
+import { learnerCopy, resolveBundleLocale } from './learner-copy';
 import { useOnline } from '../../routes/useOnline';
 import { SoundToggle, useSound } from './useSound';
 
@@ -30,7 +31,7 @@ export function LearningResult({ attemptId, local }: { attemptId: string; local:
           entry.version === result.data!.queued.envelope.activityVersion,
       )
     : undefined;
-  const copy = learnerCopy(resolveLearnerLocale(activity?.locale));
+  const copy = learnerCopy(resolveBundleLocale(local.bundle, activity?.locale));
   return (
     <PageFrame className="learner-main" lang={copy.lang}>
       <section className="centered-task learning-result">
@@ -92,7 +93,12 @@ function SavedResultContent({
     setBusy(true);
     setError('');
     try {
-      await beginAdultHelp(local);
+      await beginAdultHelp(local, {
+        originReason: next || plan.active ? 'result' : 'all_ended',
+        returnPath: '/learn/result/' + attemptId,
+        activityId: data.queued.envelope.activityId,
+        activityTitle: data.queued.title,
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Ask teacher could not open. Try again.');
     } finally {
@@ -102,6 +108,7 @@ function SavedResultContent({
   }
   async function startNext() {
     if (!next || writing.current || drafts.loading || drafts.error) return;
+    if (sound.enabled) primeAudioGesture();
     writing.current = true;
     setBusy(true);
     setError('');

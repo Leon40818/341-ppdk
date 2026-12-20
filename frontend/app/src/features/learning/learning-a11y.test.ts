@@ -105,19 +105,40 @@ describe('UX-04, UX-11, UX-12 accessible markup verification', () => {
     expect(correctHtml).toContain('resolved');
     expect(correctHtml).not.toContain('Well done!');
 
+    const stageWithSpeaker = renderToStaticMarkup(
+      createElement(LearningStage, {
+        item: msActivity.items[0],
+        optionCount: 3,
+        order: [],
+        hinted: false,
+        demonstrated: false,
+        terminal: false,
+        copy: ms.stage,
+        sound: true,
+        replayLabel: ms.supports.replay,
+        turnOnAndReplayLabel: ms.supports.turnOnAndReplay,
+        onReplay: vi.fn(),
+        onChoose: vi.fn(),
+        onUndo: vi.fn(),
+        onCheck: vi.fn(),
+        onExampleDone: vi.fn(),
+      }),
+    );
+    expect(stageWithSpeaker).toContain('class="learner-instruction-row"');
+    expect(stageWithSpeaker).toContain('class="instruction-speaker-button"');
+    expect(stageWithSpeaker).toContain('aria-label="Ulang"');
+
     const supportsHtml = renderToStaticMarkup(
       createElement(LearningSupports, {
-        sound: true,
         helpUsed: false,
         copy: ms.supports,
-        onReplay: vi.fn(),
         onHelp: vi.fn(),
         onBreak: vi.fn(),
       }),
     );
     expect(supportsHtml).toContain('Minta bantuan');
-    expect(supportsHtml).toContain('Ulang');
     expect(supportsHtml).toContain('Rehat');
+    expect(supportsHtml).not.toContain('Ulang');
   });
 
   it('ActivityRow renders EN and BM language badges accurately across all 6 packs', () => {
@@ -130,5 +151,118 @@ describe('UX-04, UX-11, UX-12 accessible markup verification', () => {
     const bmHtml = renderToStaticMarkup(createElement(ActivityRow, { activity: bmActivity }));
     expect(bmHtml).toContain('>BM<');
     expect(bmHtml).toContain('Bahasa Melayu');
+  });
+
+  it('2-stage Least-to-Most Help dims 1 distractor in Step 1 without disclosing target and highlights target in Step 2', () => {
+    const selectItem = activities[0].items[0];
+    const orderItem = activities.find((a) => a.type === 'ORDER_STEPS')!.items[0];
+    const ms = learnerCopy('ms');
+
+    // SELECT_ONE Step 1 (3 options): 1 non-target distractor dimmed, target label NOT disclosed, button says More help / Lagi bantuan
+    const step1Select = renderToStaticMarkup(
+      createElement(LearningStage, {
+        item: selectItem,
+        optionCount: 3,
+        order: [],
+        hinted: true,
+        demonstrated: false,
+        helpStep: 1,
+        terminal: false,
+        onChoose: vi.fn(),
+        onUndo: vi.fn(),
+        onCheck: vi.fn(),
+        onExampleDone: vi.fn(),
+      }),
+    );
+    expect(step1Select.match(/data-help-dimmed="true"/g)).toHaveLength(1);
+    expect(step1Select).not.toContain('data-help-target="true"');
+    expect(step1Select).not.toContain('Look for Cup.');
+
+    const step1SupportsMs = renderToStaticMarkup(
+      createElement(LearningSupports, {
+        helpStep: 1,
+        copy: ms.supports,
+        onHelp: vi.fn(),
+        onBreak: vi.fn(),
+      }),
+    );
+    expect(step1SupportsMs).toContain('Lagi bantuan');
+    expect(step1SupportsMs).not.toContain('disabled=""');
+
+    // SELECT_ONE Step 2: target highlighted with Hint badge
+    const step2Select = renderToStaticMarkup(
+      createElement(LearningStage, {
+        item: selectItem,
+        optionCount: 3,
+        order: [],
+        hinted: true,
+        demonstrated: false,
+        helpStep: 2,
+        terminal: false,
+        onChoose: vi.fn(),
+        onUndo: vi.fn(),
+        onCheck: vi.fn(),
+        onExampleDone: vi.fn(),
+      }),
+    );
+    expect(step2Select).toContain('data-help-target="true"');
+    expect(step2Select).toContain('Look for Cup.');
+
+    // ORDER_STEPS Step 1: highlights next unplaced card while keeping Check available
+    const step1Order = renderToStaticMarkup(
+      createElement(LearningStage, {
+        item: orderItem,
+        optionCount: 3,
+        order: [],
+        hinted: false,
+        demonstrated: false,
+        helpStep: 1,
+        terminal: false,
+        onChoose: vi.fn(),
+        onUndo: vi.fn(),
+        onCheck: vi.fn(),
+        onExampleDone: vi.fn(),
+      }),
+    );
+    expect(step1Order.match(/data-help-next-step="true"/g)).toHaveLength(1);
+    expect(step1Order).toContain('Next step');
+    expect(step1Order).toContain('>Check<');
+
+    // ORDER_STEPS Step 1 with all 3 cards already placed still shows localized guidance (EN & BM)
+    if (orderItem.type !== 'ORDER_STEPS') throw new Error('Expected ORDER_STEPS item');
+    const step1OrderFullEn = renderToStaticMarkup(
+      createElement(LearningStage, {
+        item: orderItem,
+        optionCount: 3,
+        order: [...orderItem.correctOrder],
+        hinted: false,
+        demonstrated: false,
+        helpStep: 1,
+        terminal: false,
+        onChoose: vi.fn(),
+        onUndo: vi.fn(),
+        onCheck: vi.fn(),
+        onExampleDone: vi.fn(),
+      }),
+    );
+    expect(step1OrderFullEn).toContain('Check your order');
+
+    const step1OrderFullMs = renderToStaticMarkup(
+      createElement(LearningStage, {
+        item: orderItem,
+        optionCount: 3,
+        order: [...orderItem.correctOrder],
+        hinted: false,
+        demonstrated: false,
+        helpStep: 1,
+        terminal: false,
+        copy: ms.stage,
+        onChoose: vi.fn(),
+        onUndo: vi.fn(),
+        onCheck: vi.fn(),
+        onExampleDone: vi.fn(),
+      }),
+    );
+    expect(step1OrderFullMs).toContain('Semak urutan anda');
   });
 });

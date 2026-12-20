@@ -7,6 +7,7 @@ export type Draft = {
   index: number;
   order: string[];
   selected?: string;
+  helpStep?: 0 | 1 | 2;
   paused: boolean;
   terminal: boolean;
 };
@@ -44,6 +45,7 @@ export function createDraft(bundle: Bundle, activity: Activity, deviceId: string
     ownerTeacherId: bundle.student.ownerTeacherId,
     index: 0,
     order: [],
+    helpStep: 0,
     paused: false,
     terminal: false,
     envelope: {
@@ -105,6 +107,7 @@ export function advanceDraft(
   const next = structuredClone(draft);
   next.index++;
   next.order = [];
+  next.helpStep = 0;
   delete next.selected;
   next.envelope.items[next.index].visited = true;
   return next;

@@ -9,12 +9,29 @@ export function resolveLearnerLocale(locale?: string): LearnerLocale {
   return locale === 'ms' ? 'ms' : 'en';
 }
 
+export function resolveBundleLocale(
+  bundle?: { settings?: { language?: string }; activities?: { locale?: string }[] },
+  fallbackLocale?: string,
+): LearnerLocale {
+  const configured = bundle?.settings?.language;
+  if (configured === 'ms') return 'ms';
+  if (configured === 'en') return 'en';
+  if (fallbackLocale === 'ms') return 'ms';
+  if (
+    bundle?.activities &&
+    bundle.activities.length > 0 &&
+    bundle.activities.every((activity) => activity.locale === 'ms')
+  )
+    return 'ms';
+  return 'en';
+}
+
 export type LearnerCopy = {
   lang?: 'ms';
   stage: StageCopy;
   supports: SupportsCopy;
   pause: PauseGateCopy;
-  sound: { label: string; on: string; off: string };
+  sound: { label: string; on: string; off: string; mutedNotice: string };
   attempt: {
     questionProgress: (current: number, total: number) => string;
     tryAgain: string;
@@ -93,7 +110,7 @@ const EN_COPY: LearnerCopy = {
   stage: defaultStageCopy,
   supports: defaultSupportsCopy,
   pause: defaultPauseGateCopy,
-  sound: { label: 'Sound', on: 'On', off: 'Off' },
+  sound: { label: 'Sound', on: 'On', off: 'Off', mutedNotice: 'Sound is muted' },
   attempt: {
     questionProgress: (current, total) => `Question ${current} of ${total}`,
     tryAgain: 'Try again',
@@ -174,6 +191,7 @@ const MS_COPY: LearnerCopy = {
   stage: {
     correct: 'Betul!',
     hintBadge: 'Bantuan',
+    nextStepBadge: 'Langkah seterusnya',
     selectedBadge: 'Dipilih',
     stepLabel: (step) => `Langkah ${step}`,
     stepSelected: (label, step) => `${label}, dipilih sebagai langkah ${step}`,
@@ -181,8 +199,17 @@ const MS_COPY: LearnerCopy = {
     stepHeading: (step) => `Langkah ${step}`,
     chooseCard: 'Pilih kad',
     selectedOrderAria: 'Urutan pilihan anda',
+    hintStep1Title: 'Cuba lihat semula',
+    hintStep1ThreeOptionsBody:
+      'Satu gambar tambahan telah dimalapkan. Pilih daripada gambar yang tinggal.',
+    hintStep1TwoOptionsBody: 'Lihat perkataan yang diserlahkan.',
     hintTitle: 'Ini sedikit bantuan',
     hintBody: (label) => `Cari ${label}.`,
+    orderStep1Title: 'Langkah seterusnya diserlahkan',
+    orderStep1Body: 'Ketik kad yang diserlahkan untuk langkah seterusnya.',
+    orderStep1FullTitle: 'Semak urutan anda',
+    orderStep1FullBody:
+      'Ketik Semak untuk cuba urutan ini, Batal kad terakhir untuk tukar langkah, atau Lagi bantuan untuk contoh.',
     exampleTitle: 'Mari lihat langkah bersama',
     doneWithExample: 'Selesai contoh',
     undoLastCard: 'Batal kad terakhir',
@@ -192,6 +219,7 @@ const MS_COPY: LearnerCopy = {
     replay: 'Ulang',
     turnOnAndReplay: 'Hidupkan bunyi & ulang',
     help: 'Minta bantuan',
+    moreHelp: 'Lagi bantuan',
     helpShown: 'Bantuan ditunjukkan',
     breakLabel: 'Rehat',
   },
@@ -209,7 +237,7 @@ const MS_COPY: LearnerCopy = {
     stayHere: 'Kekal di sini',
     onlineRequired: 'Log masuk dalam talian diperlukan. Sesi pembelajaran ini kekal dibuka.',
   },
-  sound: { label: 'Bunyi', on: 'Hidup', off: 'Mati' },
+  sound: { label: 'Bunyi', on: 'Hidup', off: 'Mati', mutedNotice: 'Bunyi disenyapkan' },
   attempt: {
     questionProgress: (current, total) => `Soalan ${current} daripada ${total}`,
     tryAgain: 'Cuba lagi',
