@@ -3,7 +3,7 @@ import { Button } from '../../components/Button';
 import { ActivityRow, Notice, Panel, SettingsSummary } from '../../components/ui';
 
 type ProfileData = { plan: DTO['Plan']; catalog: DTO['ActivityCatalog'] };
-/** Current data is arranged in teaching order: activities, supports, then progress. */
+/** Two-column desktop overview: student supports & profile alongside planned activities. */
 export function ProfilePanels({
   student,
   studentId,
@@ -16,7 +16,22 @@ export function ProfilePanels({
   onEdit: () => void;
 }) {
   return (
-    <div className="stack profile-panels">
+    <div className="profile-panels profile-columns">
+      <Panel
+        title="Learning supports"
+        action={
+          !student.archived && (
+            <Button variant="secondary" onClick={onEdit}>
+              Edit profile
+            </Button>
+          )
+        }
+      >
+        <SettingsSummary
+          settings={student.settings}
+          basis="Defaults for the next learning session"
+        />
+      </Panel>
       <Panel
         title="Next session activities"
         action={
@@ -49,42 +64,13 @@ export function ProfilePanels({
             <p>Choose 1–3 activities in the order you would like to offer them.</p>
           </div>
         )}
-        {!student.archived && (
+        {!student.archived && data.plan.entries.length > 0 && (
           <div className="actions">
-            <a
-              className="button primary"
-              href={`/teacher/students/${studentId}/${data.plan.entries.length ? 'handoff' : 'plan'}`}
-            >
-              {data.plan.entries.length ? 'Prepare learning' : 'Choose activities'}
+            <a className="button primary" href={`/teacher/students/${studentId}/handoff`}>
+              Prepare learning
             </a>
           </div>
         )}
-      </Panel>
-      <Panel
-        title="Learning supports"
-        action={
-          !student.archived && (
-            <Button variant="secondary" onClick={onEdit}>
-              Edit profile
-            </Button>
-          )
-        }
-      >
-        <SettingsSummary
-          settings={student.settings}
-          basis="Defaults for the next learning session"
-        />
-        <p className="muted">
-          A current learning session keeps its frozen activities and settings.
-        </p>
-      </Panel>
-      <Panel title="Progress">
-        <p>View confirmed practice records for this student.</p>
-        <div className="actions">
-          <a className="button secondary" href={`/teacher/students/${studentId}/progress`}>
-            View progress
-          </a>
-        </div>
       </Panel>
     </div>
   );
@@ -102,10 +88,7 @@ export function ProfileActions({
   return (
     <section className="profile-danger-zone section-gap" aria-label="Archive student">
       <h2>Archive student</h2>
-      <p>
-        Retain this student's history and stop new arrangements. An existing learning session is not
-        closed.
-      </p>
+      <p>Archive this profile while keeping past practice history.</p>
       <Button variant="danger" onClick={onArchive}>
         Archive student
       </Button>

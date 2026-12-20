@@ -22,14 +22,19 @@ export function syncCounts(rows: QueueEntry[]): QueueCounts {
   for (const row of rows) counts[row.state === 'synced' && !isSent(row) ? 'pending' : row.state]++;
   return counts;
 }
-export function queueLabel(row: QueueEntry) {
-  if (row.state === 'synced')
-    return isSent(row) ? 'Sent · receipt saved' : 'Confirmation needs checking';
+export function queueStateLabel(state: QueueEntry['state']) {
   return {
-    pending: row.error ? 'Upload not confirmed' : 'Waiting to upload',
+    pending: 'Waiting to upload',
     sending: 'Uploading',
+    synced: 'Sent',
     needs_auth: 'Original teacher sign-in needed',
     conflict: 'Record conflict · review needed',
     invalid: 'Record needs maintenance',
-  }[row.state];
+  }[state];
+}
+export function queueLabel(row: QueueEntry) {
+  if (row.state === 'synced')
+    return isSent(row) ? 'Sent · receipt saved' : 'Confirmation needs checking';
+  if (row.state === 'pending') return row.error ? 'Upload not confirmed' : 'Waiting to upload';
+  return queueStateLabel(row.state);
 }

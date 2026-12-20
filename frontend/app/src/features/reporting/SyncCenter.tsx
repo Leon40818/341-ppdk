@@ -1,12 +1,11 @@
 import { ErrorDetails } from '../../components/ErrorDetails';
-import { runtimeConfig } from '../../config/runtime';
 import { DeviceSyncStatus } from '../../components/DeviceSyncStatus';
 import { useEffect, useRef, useState } from 'react';
 import type { Session } from '../../api/types';
 import { api } from '../../api/client';
 import { useQuery } from '../../api/useQuery';
 import { Button } from '../../components/Button';
-import { Dialog, Identity, Notice, Panel } from '../../components/ui';
+import { Dialog, Identity, Notice } from '../../components/ui';
 import {
   allLocal,
   ownedQueue,
@@ -361,7 +360,7 @@ function SyncHeader({ controller }: { controller: SyncController }) {
     <>
       <Identity
         title="This device’s sync"
-        subtitle="Only this browser, for this teacher · All dates"
+        subtitle="Review open device sessions and upload saved practices."
       >
         {result.authorized &&
           result.data?.rows.some(
@@ -406,11 +405,11 @@ function SyncData({ controller }: { controller: SyncController }) {
   const data = result.data;
   if (!data || !result.authorized) return null;
   return (
-    <>
-      <DeviceSyncStatus counts={syncCounts(data.rows)} />
-      <SyncQueue data={data} controller={controller} />
+    <section className="panel sync-workspace" aria-label="Device sync workspace">
+      <DeviceSyncStatus counts={syncCounts(data.rows)} activeSessionCount={data.contexts.length} />
       <KnownHandovers data={data} controller={controller} />
-    </>
+      <SyncQueue data={data} controller={controller} />
+    </section>
   );
 }
 type SyncDataValue = NonNullable<SyncController['result']['data']>;
@@ -424,8 +423,9 @@ function SyncQueue({ data, controller }: { data: SyncDataValue; controller: Sync
     sent: 'No sent practices on this browser',
   };
   return (
-    <>
-      <Panel title="Saved practices">
+    <div className="sync-workspace-section sync-practices-section">
+      <div className="sync-section-head">
+        <h2>Saved practices</h2>
         <div className="sync-filters" role="group" aria-label="Saved practice filter">
           {(['unconfirmed', 'attention', 'sent'] as const).map((value) => (
             <Button
@@ -439,151 +439,148 @@ function SyncQueue({ data, controller }: { data: SyncDataValue; controller: Sync
             </Button>
           ))}
         </div>
-        {!rows.length && (
-          <div className="empty">
-            <h3>{emptyLabels[filter]}</h3>
-            <p className="muted">
-              Only this browser, for this teacher. Confirmed results are available in Progress.
-            </p>
-          </div>
-        )}
-        {rows.length > 0 && (
-          <div className="sync-table-wrap">
-            <table className="sync-table">
-              <thead>
-                <tr>
-                  <th scope="col">Learner</th>
-                  <th scope="col">Activity</th>
-                  <th scope="col">Occurred (UTC+8)</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Action</th>
+      </div>
+      {!rows.length && (
+        <div className="empty">
+          <h3>{emptyLabels[filter]}</h3>
+          <p className="muted">Confirmed practices appear in each student’s Progress report.</p>
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="sync-table-wrap">
+          <table className="sync-table">
+            <thead>
+              <tr>
+                <th scope="col">Learner</th>
+                <th scope="col">Activity</th>
+                <th scope="col">Completed</th>
+                <th scope="col">Status</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.envelope.attemptId}>
+                  <th scope="row" data-label="Learner">
+                    {row.alias}
+                  </th>
+                  <td data-label="Activity">{row.title}</td>
+                  <td data-label="Completed">
+                    {formatTime(row.envelope.endedAt)}
+                    {isSent(row) && row.receipt && (
+                      <small>Confirmed: {formatTime(row.receipt.receivedAt)}</small>
+                    )}
+                  </td>
+                  <td data-label="Status">
+                    <span className={`badge sync-state sync-state--${row.state}`}>
+                      {queueLabel(row)}
+                    </span>
+                    {row.error && (
+                      <small>
+                        {needsAttention(row)
+                          ? 'Review the issue before retrying.'
+                          : 'Waiting to upload. You can also retry now.'}
+                      </small>
+                    )}
+                  </td>
+                  <td data-label="Action">
+                    <div className="sync-row-actions">
+                      {row.state === 'pending' && !!row.error && (
+                        <Button
+                          aria-label={`Retry ${row.title} for ${row.alias}`}
+                          variant="secondary"
+                          pending={retryingAttempt === row.envelope.attemptId}
+                          disabled={busy || !navigator.onLine}
+                          onClick={() => void sync(row.envelope.attemptId)}
+                        >
+                          Retry
+                        </Button>
+                      )}
+                      {row.state === 'needs_auth' && (
+                        <a
+                          className="button secondary"
+                          href="/login?reauth=1&amp;returnTo=%2Fteacher%2Fsync"
+                        >
+                          Sign in as original teacher
+                        </a>
+                      )}
+                      {(['conflict', 'invalid'].includes(row.state) ||
+                        (row.state === 'pending' && !!row.error)) && (
+                        <Button
+                          variant={row.state === 'pending' ? 'quiet' : 'secondary'}
+                          disabled={busy}
+                          onClick={() => setSelected(row)}
+                        >
+                          Inspect record
+                        </Button>
+                      )}
+                      {row.state === 'sending' && <span>Uploading…</span>}
+                      {row.state === 'pending' && !row.error && (
+                        <span>
+                          {navigator.onLine ? 'Waiting to upload' : 'Waiting for connection'}
+                        </span>
+                      )}
+                      {isSent(row) && (
+                        <Button variant="quiet" disabled={busy} onClick={() => setSelected(row)}>
+                          View record
+                        </Button>
+                      )}
+                      {row.state === 'synced' && !isSent(row) && (
+                        <Button variant="secondary" onClick={() => setSelected(row)}>
+                          Inspect confirmation
+                        </Button>
+                      )}
+                    </div>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.envelope.attemptId}>
-                    <th scope="row" data-label="Learner">
-                      {row.alias}
-                    </th>
-                    <td data-label="Activity">{row.title}</td>
-                    <td data-label="Occurred (UTC+8)">
-                      {formatTime(row.envelope.endedAt)}
-                      {isSent(row) && row.receipt && (
-                        <small>Confirmed: {formatTime(row.receipt.receivedAt)}</small>
-                      )}
-                    </td>
-                    <td data-label="Status">
-                      <span className={`badge sync-state sync-state--${row.state}`}>
-                        {queueLabel(row)}
-                      </span>
-                      {row.error && (
-                        <small>
-                          {needsAttention(row)
-                            ? 'This record is kept. Review the issue before retrying.'
-                            : 'Upload is waiting. Automatic retry will continue; you can also retry now.'}
-                        </small>
-                      )}
-                    </td>
-                    <td data-label="Action">
-                      <div className="sync-row-actions">
-                        {row.state === 'pending' && !!row.error && (
-                          <Button
-                            aria-label={`Retry ${row.title} for ${row.alias}`}
-                            variant="secondary"
-                            pending={retryingAttempt === row.envelope.attemptId}
-                            disabled={busy || !navigator.onLine}
-                            onClick={() => void sync(row.envelope.attemptId)}
-                          >
-                            Retry
-                          </Button>
-                        )}
-                        {row.state === 'needs_auth' && (
-                          <a
-                            className="button secondary"
-                            href="/login?reauth=1&amp;returnTo=%2Fteacher%2Fsync"
-                          >
-                            Sign in as original teacher
-                          </a>
-                        )}
-                        {['conflict', 'invalid'].includes(row.state) && (
-                          <Button
-                            variant="secondary"
-                            disabled={busy}
-                            onClick={() => setSelected(row)}
-                          >
-                            Inspect record
-                          </Button>
-                        )}
-                        {row.state === 'sending' && <span>Uploading…</span>}
-                        {row.state === 'pending' && !row.error && (
-                          <span>
-                            {navigator.onLine ? 'Waiting to upload' : 'Waiting for connection'}
-                          </span>
-                        )}
-                        {isSent(row) && (
-                          <Button variant="quiet" disabled={busy} onClick={() => setSelected(row)}>
-                            View record
-                          </Button>
-                        )}
-                        {row.state === 'synced' && !isSent(row) && (
-                          <Button variant="secondary" onClick={() => setSelected(row)}>
-                            Inspect confirmation
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
-    </>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }
 function KnownHandovers({ data, controller }: { data: SyncDataValue; controller: SyncController }) {
   const { setClosing, setClosureUnknown, setError } = controller;
   if (!data.contexts.length) return null;
   return (
-    <>
-      <details className="disclosure section-gap session-recovery">
-        <summary>Session recovery</summary>
-        <p>
-          Only for an interrupted or left-over session known on this browser. Normally, end teaching
-          from the adult decision page.
-        </p>
-        <Panel title="Known sessions on this browser">
-          {data.contexts.map((local) => (
-            <article className="student-row" key={local.info.contextId}>
-              <div className="grow">
-                <h3>{local.bundle.student.alias}</h3>
-                <p className="muted">
-                  {{ PREPARED: 'Prepared', ACTIVE: 'Active', CLOSED: 'Closed' }[local.info.status]}{' '}
-                  · {local.bundle.activities.length} frozen activities
-                </p>
-              </div>
-              <a
-                className="button secondary"
-                href={`/teacher/students/${local.info.studentId}/handoff`}
-              >
-                Resume original session
-              </a>
-              <Button
-                variant="quiet"
-                onClick={() => {
-                  setClosing(local);
-                  setClosureUnknown(!!local.closeUnknown);
-                  setError('');
-                }}
-              >
-                Close known session
-              </Button>
-            </article>
-          ))}
-        </Panel>
-      </details>
-    </>
+    <div className="sync-workspace-section sync-sessions-section">
+      <div className="sync-section-head">
+        <h2>Open sessions on this device</h2>
+        <span className="badge">{data.contexts.length}</span>
+      </div>
+      <div className="stack sync-session-list">
+        {data.contexts.map((local) => (
+          <article className="student-row sync-session-row" key={local.info.contextId}>
+            <div className="grow">
+              <h3>{local.bundle.student.alias}</h3>
+              <p className="muted">
+                {{ PREPARED: 'Prepared', ACTIVE: 'Active', CLOSED: 'Closed' }[local.info.status]} ·{' '}
+                {local.bundle.activities.length}{' '}
+                {local.bundle.activities.length === 1 ? 'activity' : 'activities'}
+              </p>
+            </div>
+            <a
+              className="button secondary"
+              href={`/teacher/students/${local.info.studentId}/handoff`}
+            >
+              Resume original session
+            </a>
+            <Button
+              variant="quiet"
+              onClick={() => {
+                setClosing(local);
+                setClosureUnknown(!!local.closeUnknown);
+                setError('');
+              }}
+            >
+              Close known session
+            </Button>
+          </article>
+        ))}
+      </div>
+    </div>
   );
 }
 function SyncIssueDialog({ controller }: { controller: SyncController }) {
@@ -592,7 +589,8 @@ function SyncIssueDialog({ controller }: { controller: SyncController }) {
     <>
       {result.authorized && selected && (
         <Dialog
-          drawer
+          size="wide"
+          initialFocus="heading"
           title="Sync record detail"
           surfaceId="S-11"
           busy={busy}
@@ -601,15 +599,8 @@ function SyncIssueDialog({ controller }: { controller: SyncController }) {
           <p>
             {selected.alias} · {selected.title} · {queueLabel(selected)}
           </p>
-          <p>Occurred (UTC+8): {formatTime(selected.envelope.endedAt)}</p>
-          <p className="section-gap">
-            {selected.error ?? 'Original frozen record is kept on this browser.'}
-          </p>
-          <p className="muted section-gap">
-            Network failures can retry the same record. Authentication needs the original teacher.
-            Conflicting or invalid evidence requires maintenance; it is never overwritten,
-            discarded, or assigned a new ID here.
-          </p>
+          <p>Completed: {formatTime(selected.envelope.endedAt)}</p>
+          <p className="section-gap">{selected.error ?? 'Saved practice record on this device.'}</p>
           {error && (
             <Notice title="Action not confirmed" tone="warning" live="alert">
               {error}
@@ -659,10 +650,8 @@ function CloseHandoverDialog({ controller }: { controller: SyncController }) {
             {{ PREPARED: 'Prepared', ACTIVE: 'Active', CLOSED: 'Closed' }[closing.info.status]}
           </p>
           <p>
-            Saved drafts are sealed first: completed questions keep their finished result; an
-            unfinished practice ends early. The same session must then be confirmed closed by the{' '}
-            {runtimeConfig?.apiMode === 'mock' ? 'Mock service' : 'service'}. Upload confirmation
-            for each saved practice is separate.
+            Completed questions keep their saved answers, and any unfinished activity will be saved
+            as ended early before closing this session.
           </p>
           {error && (
             <Notice title="Not closed" tone="warning" live="alert">

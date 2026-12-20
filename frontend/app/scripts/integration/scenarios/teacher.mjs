@@ -28,14 +28,14 @@ export async function setPlan(
 ) {
   const { page, expect } = h;
   h.step('ui_choose_and_save_arrangement');
-  const edit = page.getByRole('link', { name: 'Edit arrangement', exact: true });
-  await edit.click();
-  await page.getByRole('button', { name: 'Add activities', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Student workspace' })
+    .getByRole('link', { name: 'Activities', exact: true })
+    .click();
   for (const title of titles)
     await page.getByRole('button', { name: `Add ${title}`, exact: true }).click();
-  await page.getByRole('button', { name: 'Done choosing', exact: true }).click();
   if (moveUp) await page.getByRole('button', { name: `Move ${moveUp} up`, exact: true }).click();
-  await page.getByRole('button', { name: 'Save arrangement', exact: true }).click();
+  await page.getByRole('button', { name: 'Save activities', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: h.result.synthetic.studentAlias, exact: true }),
   ).toBeVisible();
@@ -73,9 +73,7 @@ async function editAndConflict(h, student) {
     result.requests.some((r) => r.method === 'PATCH' && r.path === route && r.status === 412),
   );
   await page.getByRole('button', { name: 'Reload current version', exact: true }).click();
-  await page
-    .getByRole('button', { name: 'I reviewed the current version; keep my candidate', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Keep my edits; enable Save', exact: true }).click();
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(page.getByRole('heading', { name: candidate, exact: true })).toBeVisible();
   result.synthetic.studentAlias = candidate;
@@ -94,7 +92,10 @@ async function planConflict(h, student, current) {
   h.step('ui_arrangement_real_version_conflict');
   const absent = await h.call(route, { method: 'PUT', body: { entries: current.body.entries } });
   h.check('Plan missing If-Match is actually rejected', absent.status === 428);
-  await page.getByRole('link', { name: 'Edit arrangement', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Student workspace' })
+    .getByRole('link', { name: 'Activities', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Move Count one to five up', exact: true }).click();
   const changed = await h.call(route, {
     method: 'PUT',
@@ -102,22 +103,20 @@ async function planConflict(h, student, current) {
     body: { entries: [...current.body.entries].reverse() },
   });
   h.check('Concurrent real plan write succeeds', changed.status === 200);
-  await page.getByRole('button', { name: 'Save arrangement', exact: true }).click();
-  await expect(page.getByText('A newer arrangement is available', { exact: true })).toBeVisible();
-  await expect(page.locator('.activity-row h3')).toHaveText([
-    'Daily sequences',
-    'Count one to five',
-    'Everyday objects',
-  ]);
+  await page.getByRole('button', { name: 'Save activities', exact: true }).click();
+  await expect(page.getByText('Review the newer activities', { exact: true })).toBeVisible();
+  await expect(page.locator('.plan-column-selected .panel').locator('.activity-row h3')).toHaveText(
+    ['Daily sequences', 'Count one to five', 'Everyday objects'],
+  );
   h.check(
     'Actual plan UI receives 412',
     h.result.requests.some((r) => r.path === route && r.method === 'PUT' && r.status === 412),
   );
   await page.getByRole('button', { name: 'Reload current version', exact: true }).click();
   await page
-    .getByRole('button', { name: 'I reviewed it; keep my arrangement', exact: true })
+    .getByRole('button', { name: 'I reviewed latest; keep my selection', exact: true })
     .click();
-  await page.getByRole('button', { name: 'Save arrangement', exact: true }).click();
+  await page.getByRole('button', { name: 'Save activities', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: h.result.synthetic.studentAlias, exact: true }),
   ).toBeVisible();
@@ -134,7 +133,9 @@ export async function signOut(h) {
   h.step('ui_logout');
   await h.page.locator('.account summary').click();
   await h.page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await h.expect(h.page.getByRole('heading', { name: 'Welcome back', exact: true })).toBeVisible();
+  await h
+    .expect(h.page.getByRole('heading', { name: 'Teacher sign in', exact: true }))
+    .toBeVisible();
   const anonymous = await h.call('/api/v1/auth/session');
   h.check(
     'UI logout leaves an anonymous real session',
@@ -145,14 +146,20 @@ export async function signOut(h) {
 async function previewWithoutRecords(h, student) {
   const { page, expect } = h;
   h.step('real_catalog_and_both_nonpersistent_previews');
-  await page.getByRole('link', { name: 'Activities', exact: true }).click();
-  await page.getByRole('link', { name: 'Open Everyday objects preview', exact: true }).click();
-  await expect(page.getByText('Preview · No records saved', { exact: true })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('link', { name: 'Activities', exact: true })
+    .click();
+  await page.locator('summary', { hasText: 'Preview Everyday objects' }).click();
+  await page.getByRole('link', { name: 'Open full preview', exact: true }).click();
+  await expect(page.getByText('Teacher preview', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Cup', exact: true }).click();
-  await expect(page.getByText('Well done!', { exact: true })).toBeVisible();
+  await expect(page.getByText("That's right", { exact: true }).first()).toBeVisible();
   await page.getByRole('link', { name: 'Exit preview', exact: true }).click();
-  await page.getByRole('link', { name: 'Open Daily sequences preview', exact: true }).click();
+  await page.locator('summary', { hasText: 'Preview Daily sequences' }).click();
+  await page.getByRole('link', { name: 'Open full preview', exact: true }).click();
   await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('button', { name: 'More help', exact: true }).click();
   await page.getByRole('button', { name: 'Done with example', exact: true }).click();
   await page.getByRole('link', { name: 'Exit preview', exact: true }).click();
   const summary = await h.call('/api/v1/students/' + student.id + '/summary');
@@ -187,7 +194,10 @@ async function archiveAndPage(h, student) {
   const rows = page.locator('.student-list li');
   await expect(rows.filter({ hasText: h.result.synthetic.studentAlias })).toHaveCount(0);
   await page.getByLabel('Include archived', { exact: true }).check();
-  await page.getByRole('combobox', { name: 'Rows per page', exact: true }).selectOption('50');
+  await page
+    .locator('.pagination--top')
+    .getByRole('combobox', { name: 'Rows per page', exact: true })
+    .selectOption('50');
   const withArchived = await h.call('/api/v1/students?page=0&pageSize=50&includeArchived=true');
   h.check(
     'Student page echoes explicit pagination',

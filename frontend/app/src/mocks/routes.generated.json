@@ -40,6 +40,22 @@
     ]
   },
   {
+    "operationId": "registerTeacher",
+    "path": "/auth/register",
+    "method": "POST",
+    "declaredStatuses": [
+      "201",
+      "400",
+      "403",
+      "409",
+      "413",
+      "422",
+      "429",
+      "500",
+      "503"
+    ]
+  },
+  {
     "operationId": "logout",
     "path": "/auth/logout",
     "method": "POST",
@@ -126,7 +142,8 @@
       "403",
       "400",
       "503",
-      "500"
+      "500",
+      "422"
     ]
   },
   {
@@ -140,7 +157,8 @@
       "404",
       "400",
       "503",
-      "500"
+      "500",
+      "422"
     ]
   },
   {
@@ -316,6 +334,21 @@
       "400",
       "503",
       "500"
+    ]
+  },
+  {
+    "operationId": "listStudentContexts",
+    "path": "/students/{studentId}/contexts",
+    "method": "GET",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "422",
+      "500",
+      "503"
     ]
   },
   {

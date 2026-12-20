@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Activity, DTO } from '../../api/types';
-import { Icon } from '../../components/Icon';
+import { ActivityCoverSvg } from './ActivityArtwork';
 
 export function localeBadge(locale?: string): 'EN' | 'BM' {
   return locale === 'ms' ? 'BM' : 'EN';
@@ -17,29 +17,32 @@ export function ActivityThumbnail({
   activity: Pick<Activity, 'id' | 'type'>;
   variant?: 'compact' | 'cover';
 }) {
-  let artwork = 'cup';
-  if (activity.id === 'quantity-one-five') artwork = 'numbers';
-  if (activity.type === 'ORDER_STEPS') artwork = 'sunrise';
   return (
     <span
       className={`activity-thumbnail ${variant === 'cover' ? 'activity-cover' : ''}`}
       aria-hidden="true"
     >
-      <Icon name={artwork} size={variant === 'cover' ? 128 : 40} />
+      <ActivityCoverSvg activity={activity} variant={variant} />
     </span>
   );
 }
+export type ActivityRowInput = Omit<DTO['ActivitySummary'], 'availableLocales'> & {
+  availableLocales?: ('en' | 'ms')[];
+};
+
 export function ActivityRow({
   activity,
   children,
   index,
 }: {
-  activity: DTO['ActivitySummary'];
+  activity: ActivityRowInput;
   children?: ReactNode;
   index?: number;
 }) {
   const badge = localeBadge(activity.locale);
   const language = localeLabel(activity.locale);
+  const bilingual =
+    activity.availableLocales?.includes('en') && activity.availableLocales?.includes('ms');
   return (
     <div className="activity-row">
       {index !== undefined && <span className="step-number">{index + 1}</span>}
@@ -50,6 +53,11 @@ export function ActivityRow({
           <span className="badge locale-badge" aria-label={`Language: ${language}`}>
             {badge}
           </span>
+          {bilingual && (
+            <span className="badge" aria-label="Available in English and Bahasa Melayu">
+              EN · BM
+            </span>
+          )}
         </div>
         <p className="muted">
           Version {activity.version} · {activity.itemCount} items · {language} ·{' '}

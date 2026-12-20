@@ -46,7 +46,7 @@ export function Handoff({ studentId, onSession }: { studentId: string; onSession
         title="Prepare learning"
         alias={student?.alias}
         avatarKey={student?.avatarKey}
-        subtitle={student ? `For ${student.alias} on this device` : undefined}
+        subtitle={student ? `For ${student.alias} on this device` : 'Preparing on this device'}
         loading={result.loading && !student}
       />
       <HandoffNotices
@@ -131,10 +131,9 @@ export function Handoff({ studentId, onSession }: { studentId: string; onSession
           onClose={() => setConflictPanel(false)}
         >
           <p>
-            A saved arrangement may already be active. Use the original device or a session known on
-            this device. Keep its frozen activities and saved practices.
+            A saved arrangement may already be active. Use the original device or review open
+            sessions on this device.
           </p>
-          <p>This device cannot discover or reclaim unknown sessions.</p>
           <div className="actions">
             <Button variant="secondary" data-safe onClick={() => setConflictPanel(false)}>
               Keep this preparation

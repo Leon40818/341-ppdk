@@ -87,8 +87,7 @@ export function HandoffActions(props: Props) {
         <p className="handoff-ready-status" role="status">
           {ready
             ? `Ready for ${local?.bundle.student.alias} on this device.`
-            : 'Complete the device checks before starting.'}{' '}
-          After starting, an adult must sign in online to return to management.
+            : 'Complete the device checks before starting.'}
         </p>
         <div className="actions">
           {blocked ? (

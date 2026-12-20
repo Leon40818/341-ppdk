@@ -37,8 +37,7 @@ async function customDay(h, day, probeInvalid = false) {
   };
   page.on('request', count);
   try {
-    await page.getByRole('button', { name: 'Filters', exact: true }).click();
-    await page.getByLabel('Custom', { exact: true }).check();
+    await page.getByLabel('Reporting period', { exact: true }).selectOption('custom');
     await page.getByLabel('Start date', { exact: true }).fill(day);
     await page.getByLabel('End date', { exact: true }).fill(day);
     if (probeInvalid) {
@@ -92,6 +91,7 @@ async function filterDayAndActivity(h, input) {
     (response) => new URL(response.url()).searchParams.get('activityId') === 'daily-sequences',
   );
   await page.getByLabel('Reporting activity', { exact: true }).selectOption('daily-sequences');
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
   const filtered = await (await filteredResponse).json();
   h.check(
     'Real activity filter keeps its integer denominator and null-free ratio',
@@ -107,7 +107,10 @@ async function filterDayAndActivity(h, input) {
 
 async function distantPage(h) {
   const { page, expect } = h;
-  await page.getByRole('combobox', { name: 'Rows per page', exact: true }).selectOption('50');
+  await page
+    .locator('#confirmed-practices')
+    .getByRole('combobox', { name: 'Rows per page', exact: true })
+    .selectOption('50');
   const distant = new URL(page.url());
   distant.searchParams.set('page', '9');
   const farResponse = page.waitForResponse((response) => {
@@ -125,7 +128,7 @@ async function distantPage(h) {
     far.page === 9 && far.pageSize === 50 && far.total === 1 && far.items.length === 0,
   );
   await expect(page.getByText('No records on this page', { exact: true })).toBeVisible();
-  await expect(page.getByText('Requested page 10 · 1 records', { exact: true })).toBeVisible();
+  await expect(page.getByText('Requested page 10 · 1 record', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Back to first page', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Quick view\b/ })).toHaveCount(1);
 }
@@ -159,6 +162,7 @@ async function restoreAllDates(h) {
     return !query.has('from') && !query.has('to') && !query.has('activityId');
   });
   await h.page.getByLabel('Reporting period', { exact: true }).selectOption('all');
+  await h.page.getByRole('button', { name: 'Apply', exact: true }).click();
   const all = await (await allResponse).json();
   h.check(
     'Clearing filters restores confirmed data without rewriting history',
@@ -243,7 +247,10 @@ export async function run(h) {
   const input = learningFixture(h);
   await h.login();
   await h.page.goto(h.options.browserOrigin + '/teacher/students/' + input.synthetic.studentId);
-  await h.page.getByRole('link', { name: 'View progress', exact: true }).click();
+  await h.page
+    .getByRole('navigation', { name: 'Student workspace' })
+    .getByRole('link', { name: 'Progress', exact: true })
+    .click();
   await h.expect(h.page.getByRole('button', { name: /^Quick view\b/ })).toHaveCount(3);
   await filterAndPage(h, input);
   if (process.env.PPDK_T09_REPORT_OUTAGE_CONTROL)

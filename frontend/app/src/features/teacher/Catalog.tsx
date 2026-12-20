@@ -7,17 +7,23 @@ import { ActivityThumbnail, Identity, Notice, Panel, Popover } from '../../compo
 import { localeBadge, localeLabel } from '../shared/ActivityPresentation';
 import { QuickPreview } from './QuickPreview';
 export function Catalog() {
-  const result = useQuery('catalog', () => api.activities());
-  const [type, setType] = useState('ALL');
-  const [locale, setLocale] = useState<'ALL' | 'en' | 'ms'>('ALL');
-  const items = result.data?.items.filter(
-    (a) => (type === 'ALL' || a.type === type) && (locale === 'ALL' || a.locale === locale),
+  const [locale, setLocale] = useState<'en' | 'ms'>(() =>
+    new URLSearchParams(location.search).get('locale') === 'ms' ? 'ms' : 'en',
   );
+  const [type, setType] = useState('ALL');
+  const result = useQuery('catalog:' + locale, () => api.activities(locale));
+  function switchLocale(nextLocale: 'en' | 'ms') {
+    setLocale(nextLocale);
+    const params = new URLSearchParams(location.search);
+    params.set('locale', nextLocale);
+    history.replaceState(history.state, '', location.pathname + '?' + params.toString());
+  }
+  const items = result.data?.items.filter((a) => type === 'ALL' || a.type === type);
   return (
     <>
       <Identity
         title="Activity library"
-        subtitle="Preview activities, then arrange them from a student workspace."
+        subtitle="Explore bilingual curriculum activities in English or Bahasa Melayu."
       >
         <Popover label="Filter activities" surfaceId="S-05">
           <div className="stack">
@@ -30,12 +36,11 @@ export function Catalog() {
               </select>
             </label>
             <label>
-              Language
+              Preview language
               <select
                 value={locale}
-                onChange={(e) => setLocale(e.target.value as 'ALL' | 'en' | 'ms')}
+                onChange={(e) => switchLocale(e.target.value === 'ms' ? 'ms' : 'en')}
               >
-                <option value="ALL">All languages</option>
                 <option value="en">English (EN)</option>
                 <option value="ms">Bahasa Melayu (BM)</option>
               </select>
@@ -44,29 +49,27 @@ export function Catalog() {
               variant="quiet"
               onClick={() => {
                 setType('ALL');
-                setLocale('ALL');
+                switchLocale('en');
               }}
             >
-              Clear filters
+              Reset filters
             </Button>
             <p>{items?.length ?? '—'} matching activities</p>
           </div>
         </Popover>
       </Identity>
-      <p className="muted">Previews are read only. No learner records or rewards are saved.</p>
-      <div className="locale-filter" role="group" aria-label="Filter activities by language">
+      <div className="locale-filter" role="group" aria-label="Preview curriculum language">
         {(
           [
-            ['ALL', 'All'],
-            ['en', 'EN'],
-            ['ms', 'BM'],
+            ['en', 'English (EN)'],
+            ['ms', 'Bahasa Melayu (BM)'],
           ] as const
         ).map(([value, label]) => (
           <Button
             key={value}
             variant="quiet"
             aria-pressed={locale === value}
-            onClick={() => setLocale(value)}
+            onClick={() => switchLocale(value)}
           >
             {label}
           </Button>
@@ -96,14 +99,16 @@ export function Catalog() {
               >
                 {localeBadge(activity.locale)}
               </span>
+              <span className="badge" aria-label="Available in English and Bahasa Melayu">
+                EN · BM
+              </span>
             </div>
-            <h2>{activity.title}</h2>
+            <h2 lang={activity.locale === 'ms' ? 'ms' : undefined}>{activity.title}</h2>
             <p className="muted">
-              {activity.itemCount} items · {localeLabel(activity.locale)} · Version{' '}
-              {activity.version}
+              {activity.itemCount} questions · {localeLabel(activity.locale)}
             </p>
             <Popover label={`Preview ${activity.title}`} surfaceId="S-06">
-              <QuickPreview activityId={activity.id} version={activity.version} />
+              <QuickPreview activityId={activity.id} version={activity.version} locale={locale} />
             </Popover>
           </Panel>
         ))}
@@ -115,7 +120,7 @@ export function Catalog() {
             <Button
               onClick={() => {
                 setType('ALL');
-                setLocale('ALL');
+                switchLocale('en');
               }}
             >
               Clear filters

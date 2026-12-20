@@ -8,8 +8,53 @@
 .identity-main {
   display: flex;
   align-items: center;
-  gap: var(--space-24);
+  gap: var(--space-16);
   min-width: 0;
+}
+.identity-back {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  text-decoration: none;
+  cursor: pointer;
+  margin-inline-start: -8px;
+  transition:
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.identity-back-svg {
+  display: block;
+  flex: none;
+}
+.identity-back:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.identity-back:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+.identity-back:disabled {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
+}
+@media (hover: hover) and (pointer: fine) {
+  .identity-back:hover:not(:disabled) {
+    background: var(--subtle);
+    color: var(--primary);
+  }
 }
 .identity h1,
 .identity-alias {

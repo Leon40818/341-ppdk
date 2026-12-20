@@ -1,6 +1,7 @@
 import { api } from '../../api/client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SessionSink } from '../../api/types';
+import { clearStudentCache } from '../shared/student-cache';
 import { TeacherShell } from '../../components/TeacherShell';
 import { PageFrame } from '../../components/PageFrame';
 import { Button } from '../../components/Button';
@@ -28,16 +29,21 @@ export default function TeacherArea({
   onSession,
   expiresAt,
   teacherId,
+  username,
+  displayName,
 }: {
   path: string;
   onSession: SessionSink;
   expiresAt: string;
   teacherId: string;
+  username: string;
+  displayName: string;
 }) {
   const [logoutError, setLogoutError] = useState('');
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [logoutUnknown, setLogoutUnknown] = useState(false);
   const navigationReady = useRef(false);
+  useEffect(() => () => clearStudentCache(), [teacherId]);
   useNavigationGuard(
     () => !navigationReady.current && (logoutBusy || logoutUnknown),
     () => setLogoutError('Keep this session check open until the outcome is confirmed.'),
@@ -60,15 +66,22 @@ export default function TeacherArea({
       {logoutError}
     </Notice>
   ) : null;
-  if (preview && !logoutUnknown)
+  if (preview && !logoutUnknown) {
+    const queryParams = new URLSearchParams(path.split('?')[1]);
+    const rawLocale = queryParams.get('locale');
+    let previewLocale: 'en' | 'ms' | undefined;
+    if (rawLocale === 'ms') previewLocale = 'ms';
+    else if (rawLocale === 'en') previewLocale = 'en';
     return (
       <Preview
         key={pathname}
         activityId={safeDecode(preview[1])}
         version={Number(preview[2])}
-        returnTo={new URLSearchParams(path.split('?')[1]).get('returnTo') ?? undefined}
+        initialLocale={previewLocale}
+        returnTo={queryParams.get('returnTo') ?? undefined}
       />
     );
+  }
   async function logout(reviewed = false) {
     if (logoutBusy || logoutUnknown) return;
     if (!reviewed && !requestNavigation({ path: '/login', resume: () => void logout(true) }))
@@ -77,6 +90,7 @@ export default function TeacherArea({
     setLogoutError('');
     try {
       await api.logout();
+      clearStudentCache();
       navigationReady.current = true;
       await onSession({ mode: 'ANONYMOUS' });
       navigate('/login', true);
@@ -127,6 +141,8 @@ export default function TeacherArea({
     <TeacherShell
       active={active}
       expiresAt={expiresAt}
+      username={username}
+      displayName={displayName}
       logoutDisabled={logoutUnknown}
       logoutPending={logoutBusy}
       onLogout={() => void logout()}

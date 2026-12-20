@@ -29,7 +29,14 @@ vi.mock('./learning-lock', () => ({
 }));
 vi.mock('../routes/navigation', () => ({ navigate: stubs.navigate }));
 vi.mock('../media/audio', () => ({ stopAudio: stubs.stopAudio }));
-import { beginAdultHelp, closeLearningContext, settleContextDrafts } from './session-handover';
+import {
+  adultContextKey,
+  adultPauseMetaKey,
+  beginAdultHelp,
+  closeLearningContext,
+  sanitizeLearnerReturnPath,
+  settleContextDrafts,
+} from './session-handover';
 
 const local: LocalContext = {
   info: fixtures.readContext as DTO['ContextInfo'],
@@ -45,7 +52,13 @@ beforeEach(() => {
   vi.resetAllMocks();
   stubs.allLocal.mockResolvedValue([]);
   stubs.context.mockResolvedValue({ ...local.info, status: 'ACTIVE' });
-  stubs.session.mockResolvedValue({ mode: 'TEACHER', teacherId: local.info.ownerTeacherId });
+  stubs.session.mockResolvedValue({
+    mode: 'TEACHER',
+    teacherId: local.info.ownerTeacherId,
+    username: 'demo-a',
+    displayName: 'Teacher Demo A',
+    expiresAt: '2099-01-01T00:00:00Z',
+  });
   stubs.close.mockResolvedValue({ ...local.info, status: 'CLOSED' });
 });
 
@@ -130,5 +143,31 @@ describe('one settlement rule for adult help and Sync', () => {
     stubs.allLocal.mockResolvedValue([draft()]);
     await settleContextDrafts(local);
     expect(stubs.saveDraft.mock.calls[0][2]).toEqual({ allowSettling: true });
+  });
+
+  it('persists sanitized pause-context metadata alongside adultContextKey without sealing active drafts', async () => {
+    const active = draft();
+    stubs.allLocal.mockResolvedValue([active]);
+    await beginAdultHelp(local, {
+      originReason: 'attempt_pause',
+      returnPath: '/learn/attempt/' + active.envelope.attemptId,
+      activityId: activity.id,
+      activityTitle: activity.title,
+      itemIndex: 2,
+      itemCount: 5,
+    });
+    expect(stubs.saveDraft).toHaveBeenCalledWith({ ...active, paused: true }, local);
+    expect(stubs.saveLocal).toHaveBeenNthCalledWith(1, adultPauseMetaKey, {
+      contextId: local.info.contextId,
+      originReason: 'attempt_pause',
+      returnPath: '/learn/attempt/' + active.envelope.attemptId,
+      activityId: activity.id,
+      activityTitle: activity.title,
+      itemIndex: 2,
+      itemCount: 5,
+    });
+    expect(stubs.saveLocal).toHaveBeenNthCalledWith(2, adultContextKey, local.info.contextId);
+    expect(sanitizeLearnerReturnPath('https://evil.invalid/phish')).toBe('/learn');
+    expect(sanitizeLearnerReturnPath('/teacher/students')).toBe('/learn');
   });
 });

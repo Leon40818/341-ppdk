@@ -2,13 +2,24 @@
 const ppdkParams = new URL(self.location.href).searchParams;
 const ppdkRealm = PPDK_WORKER_MODE === 'mock' ? 'default' : ppdkParams.get('realm');
 const ppdkSuffix = PPDK_WORKER_MODE === 'mock' ? '' : `.local-live.${ppdkRealm}`;
-const ppdkShellCache = 'ppdk.app-shell.v1' + ppdkSuffix;
+const ppdkShellCache = 'ppdk.app-shell.v2' + ppdkSuffix;
 const ppdkUiCache = 'ppdk.ui-art.v1' + ppdkSuffix;
 addEventListener('install', (event) => {
   event.stopImmediatePropagation();
 });
 addEventListener('activate', (event) => {
   event.stopImmediatePropagation();
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith('ppdk.app-shell.v1'))
+            .map((key) => caches.delete(key)),
+        ),
+      ),
+  );
 });
 addEventListener('message', (event) => {
   const data = event.data;
@@ -50,7 +61,9 @@ addEventListener('fetch', (event) => {
   const appAsset =
     /^\/(assets|src|node_modules|@vite|@react-refresh)\//.test(url.pathname) ||
     url.pathname === '/@react-refresh';
-  const shellRoute = /^\/(?:$|login(?:\/|$)|teacher(?:\/|$)|learn(?:\/|$))/.test(url.pathname);
+  const shellRoute = /^\/(?:$|login(?:\/|$)|register(?:\/|$)|teacher(?:\/|$)|learn(?:\/|$))/.test(
+    url.pathname,
+  );
   const uiImage = appAsset && url.pathname.endsWith('.png') && !url.searchParams.has('import');
   if (
     url.origin !== self.location.origin ||

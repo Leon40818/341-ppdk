@@ -15,6 +15,9 @@ import { isMock } from './config/runtime';
 const AdultHelp = lazy(() =>
   import('./features/adult/AdultHelp').then((module) => ({ default: module.AdultHelp })),
 );
+const Register = lazy(() =>
+  import('./features/teacher/Register').then((module) => ({ default: module.Register })),
+);
 const TeacherArea = lazy(() => import('./features/teacher/TeacherArea'));
 const LearnerArea = lazy(() => import('./features/learning/LearnerArea'));
 const DevPage =
@@ -178,6 +181,7 @@ export function App({ initializing = false }: { initializing?: boolean }) {
     const pathname = path.split('?')[0];
     let section = 'PPDK Learning';
     if (adult.data || pathname === '/learn/teacher') section = 'Teacher help';
+    else if (pathname === '/register') section = 'Create teacher account';
     else if (pathname === '/login' || session?.mode === 'ANONYMOUS') section = 'Teacher sign in';
     else if (pathname.startsWith('/learn/result/')) section = 'Activity result';
     else if (pathname.startsWith('/learn/attempt/')) section = 'Learning activity';
@@ -201,9 +205,13 @@ export function App({ initializing = false }: { initializing?: boolean }) {
       if (pathname !== '/learn/teacher') navigate('/learn/teacher', true);
       return;
     }
-    if (session.mode === 'ANONYMOUS' && pathname !== '/login') navigate('/login', true);
+    if (session.mode === 'ANONYMOUS' && pathname !== '/login' && pathname !== '/register')
+      navigate('/login', true);
     const reauth = new URLSearchParams(path.split('?')[1]).get('reauth') === '1';
-    if (session.mode === 'TEACHER' && (pathname === '/' || (pathname === '/login' && !reauth)))
+    if (
+      session.mode === 'TEACHER' &&
+      (pathname === '/' || pathname === '/register' || (pathname === '/login' && !reauth))
+    )
       navigate('/teacher/students', true);
     if (session.mode === 'LEARNER' && !pathname.startsWith('/learn')) navigate('/learn', true);
   }, [session, path, adult.loading, adult.revalidating, adult.error, adult.data]);
@@ -258,6 +266,18 @@ export function App({ initializing = false }: { initializing?: boolean }) {
         <p role="status">Checking this device’s session…</p>
       </PageFrame>
     );
+  if (!session && path.split('?')[0] === '/register')
+    return (
+      <Suspense
+        fallback={
+          <PageFrame className="teacher-main">
+            <p role="status">Opening registration…</p>
+          </PageFrame>
+        }
+      >
+        <Register initializing onSession={applySession} />
+      </Suspense>
+    );
   if (!session && ['/', '/login'].includes(path.split('?')[0]))
     return <Login initializing onSession={applySession} />;
   if (!session)
@@ -265,6 +285,18 @@ export function App({ initializing = false }: { initializing?: boolean }) {
       <PageFrame className="teacher-main">
         <p role="status">Opening PPDK Learning…</p>
       </PageFrame>
+    );
+  if (path.split('?')[0] === '/register' && session.mode === 'ANONYMOUS')
+    return (
+      <Suspense
+        fallback={
+          <PageFrame className="teacher-main">
+            <p role="status">Opening registration…</p>
+          </PageFrame>
+        }
+      >
+        <Register onSession={applySession} />
+      </Suspense>
     );
   if (path.split('?')[0] === '/login' || session.mode === 'ANONYMOUS')
     return <Login onSession={applySession} />;
@@ -276,6 +308,8 @@ export function App({ initializing = false }: { initializing?: boolean }) {
       <TeacherArea
         key={session.teacherId}
         teacherId={session.teacherId}
+        username={session.username}
+        displayName={session.displayName}
         path={path}
         onSession={applySession}
         expiresAt={session.expiresAt}
@@ -283,7 +317,7 @@ export function App({ initializing = false }: { initializing?: boolean }) {
     );
   if (DevPage && path.startsWith('/dev') && session.mode === 'TEACHER') content = <DevPage />;
   return (
-    <RouteErrorBoundary key={path.split('?')[0]}>
+    <RouteErrorBoundary resetKey={path.split('?')[0]}>
       <Suspense
         fallback={
           <PageFrame className="teacher-main">

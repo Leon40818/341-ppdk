@@ -21,6 +21,7 @@ export function createFixtureHandlers(origin: string) {
           409: 'CONTEXT_STALE',
           412: 'VERSION_MISMATCH',
           422: 'VALIDATION_FAILED',
+          429: 'RATE_LIMITED',
           503: 'SERVICE_UNAVAILABLE',
         };
         return HttpResponse.json(
@@ -34,14 +35,20 @@ export function createFixtureHandlers(origin: string) {
           },
           {
             status,
-            headers: { 'Content-Type': 'application/problem+json', 'Cache-Control': 'no-store' },
+            headers: {
+              'Content-Type': 'application/problem+json',
+              'Cache-Control': 'no-store',
+              ...(status === 429 ? { 'Retry-After': '60' } : {}),
+            },
           },
         );
       }
       let body: JsonBodyType = structuredClone(c.body);
       if (
         scenario === 'empty' &&
-        ['listActivities', 'listStudents', 'listAttempts'].includes(c.operationId) &&
+        ['listActivities', 'listStudents', 'listAttempts', 'listStudentContexts'].includes(
+          c.operationId,
+        ) &&
         body &&
         typeof body === 'object' &&
         'items' in body &&

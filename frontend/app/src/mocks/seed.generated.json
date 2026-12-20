@@ -8,7 +8,8 @@
       "optionCount": 3,
       "soundEnabled": false,
       "celebrationEnabled": false,
-      "rewardKind": "STAR"
+      "rewardKind": "STAR",
+      "language": "en"
     },
     "archived": false,
     "version": 1

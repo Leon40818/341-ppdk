@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { hash, guardedRoute, evidenceFingerprint } from '../live-harness.mjs';
 import { createStudent, setPlan, signOut } from './teacher.mjs';
-import { prepareHandover, completedSelect, closeKnownContext } from './learning.mjs';
+import {
+  prepareHandover,
+  completedSelect,
+  closeFromAdultHelp,
+  verifyTeacherInAdultHelp,
+} from './learning.mjs';
 
 async function replayOriginal(h, rawBody, originalReceipt) {
   h.step('ten_actual_identical_replays_and_changed_body_conflict');
@@ -115,17 +120,19 @@ export async function run(h) {
   );
   await h.page.context().unroute(target, lostAck);
   await replayOriginal(h, rawBody, receipt);
-  await h.page.getByRole('button', { name: 'Teacher area', exact: true }).click();
-  await h.login();
+  await verifyTeacherInAdultHelp(h);
   const stillActive = await h.call('/api/v1/learning-contexts/' + h.result.synthetic.contextId);
   h.check(
     'Teacher reauthentication did not implicitly close Context',
     stillActive.body.status === 'ACTIVE',
   );
   await frozenSnapshot(h, bundle);
-  await h.page.getByRole('link', { name: 'Sync', exact: true }).click();
-  await h.page.getByRole('button', { name: 'Sync now', exact: true }).click();
-  await h.expect(h.page.locator('.sync-table tbody .badge')).toHaveText('synced');
+  await closeFromAdultHelp(h, true);
+  await h.page.goto(h.options.browserOrigin + '/teacher/sync');
+  if (await h.page.getByRole('button', { name: 'Sync now', exact: true }).count()) {
+    await h.page.getByRole('button', { name: 'Sync now', exact: true }).click();
+  }
+  await h.expect(h.page.getByRole('button', { name: 'Sent (1)', exact: true })).toBeVisible();
   const summary = await h.call('/api/v1/students/' + h.result.synthetic.studentId + '/summary');
   const detail = await h.call('/api/v1/attempts/' + receipt.attemptId);
   h.check(
@@ -149,6 +156,5 @@ export async function run(h) {
       items: detail.body.items,
     },
   };
-  await closeKnownContext(h, true);
   await signOut(h);
 }

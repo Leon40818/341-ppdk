@@ -58,7 +58,13 @@ beforeEach(() => {
   stubs.saveLocal.mockImplementation(async (_key: string, value: QueueEntry) => {
     row = value;
   });
-  stubs.session.mockResolvedValue({ mode: 'TEACHER', teacherId: row.ownerTeacherId });
+  stubs.session.mockResolvedValue({
+    mode: 'TEACHER',
+    teacherId: row.ownerTeacherId,
+    username: 'demo-a',
+    displayName: 'Teacher Demo A',
+    expiresAt: '2030-01-01T00:00:00Z',
+  });
   stubs.epoch.mockReturnValue(0);
   stubs.transitioning.mockReturnValue(false);
 });
@@ -78,6 +84,8 @@ it('keeps a schema-valid wrong-student receipt retryable and confirms only the s
   await syncQueue({
     mode: 'TEACHER',
     teacherId: row.ownerTeacherId,
+    username: 'demo-a',
+    displayName: 'Teacher Demo A',
     expiresAt: '2030-01-01T00:00:00Z',
   });
   expect(row.state).toBe('pending');
@@ -100,6 +108,8 @@ it.each([400, 404, 413, 422])(
     await syncQueue({
       mode: 'TEACHER',
       teacherId: row.ownerTeacherId,
+      username: 'demo-a',
+      displayName: 'Teacher Demo A',
       expiresAt: '2030-01-01T00:00:00Z',
     });
     expect(row.state).toBe('invalid');
@@ -114,6 +124,8 @@ it('honors HTTP 429 Retry-After delay when backing off queue retries', async () 
   await syncQueue({
     mode: 'TEACHER',
     teacherId: row.ownerTeacherId,
+    username: 'demo-a',
+    displayName: 'Teacher Demo A',
     expiresAt: '2030-01-01T00:00:00Z',
   });
   expect(row.state).toBe('pending');
@@ -128,6 +140,8 @@ it('keeps rows pending instead of needs_auth when a session transition interrupt
   await syncQueue({
     mode: 'TEACHER',
     teacherId: row.ownerTeacherId,
+    username: 'demo-a',
+    displayName: 'Teacher Demo A',
     expiresAt: '2030-01-01T00:00:00Z',
   });
   expect(row.state).toBe('pending');

@@ -13,6 +13,9 @@ export function SettingsSummary({
   const compact = variant === 'compact';
   const sound = settings.soundEnabled ? 'On' : 'Off';
   const celebration = settings.celebrationEnabled ? 'On' : 'Off';
+  const languageCode = settings.language === 'ms' ? 'ms' : 'en';
+  const languageText = languageCode === 'ms' ? 'Bahasa Melayu (BM)' : 'English (EN)';
+  const compactLanguageText = languageCode === 'ms' ? 'BM · Bahasa Melayu' : 'EN · English';
   return (
     <div>
       {!compact && <p className="eyebrow">{basis}</p>}
@@ -20,6 +23,13 @@ export function SettingsSummary({
         className={'settings-summary' + (compact ? ' settings-summary--compact' : '')}
         aria-label={compact ? basis : undefined}
       >
+        <div>
+          <dt>
+            <Icon name="student" />
+            <span className="settings-summary-term">Language</span>
+          </dt>
+          <dd>{compact ? compactLanguageText : languageText}</dd>
+        </div>
         <div>
           <dt>
             <Icon name="menu" />

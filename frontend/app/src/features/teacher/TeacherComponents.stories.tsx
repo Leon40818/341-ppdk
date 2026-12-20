@@ -70,6 +70,7 @@ export const Cmp06FrozenSettings: Story = {
             soundEnabled: true,
             celebrationEnabled: true,
             rewardKind: 'LEAF',
+            language: 'ms',
           }}
         />
       </Panel>

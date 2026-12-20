@@ -138,7 +138,10 @@ async function realReportAuthenticationRecovery(h, student) {
   await h.expect(h.page.getByRole('heading', { name: student.alias, exact: true })).toBeVisible();
   const logout = await h.call('/api/v1/auth/logout', { method: 'POST' });
   h.check('Real server-side logout succeeds before cached UI navigation', logout.status === 204);
-  await h.page.getByRole('link', { name: 'View progress', exact: true }).click();
+  await h.page
+    .getByRole('navigation', { name: 'Student workspace' })
+    .getByRole('link', { name: 'Progress', exact: true })
+    .click();
   await h.expect(h.page.getByRole('link', { name: 'Sign in again', exact: true })).toHaveCount(1);
   h.check(
     'Actual report requests rejected after revocation',
@@ -150,8 +153,12 @@ async function realReportAuthenticationRecovery(h, student) {
   await h.login();
   h.step('real_report_reauthentication_restores_all_dates_empty_state');
   await h.page.goto(h.options.browserOrigin + '/teacher/students/' + student.id);
-  await h.page.getByRole('link', { name: 'View progress', exact: true }).click();
+  await h.page
+    .getByRole('navigation', { name: 'Student workspace' })
+    .getByRole('link', { name: 'Progress', exact: true })
+    .click();
   await h.page.getByLabel('Reporting period', { exact: true }).selectOption('all');
+  await h.page.getByRole('button', { name: 'Apply', exact: true }).click();
   await h.expect(h.page.getByText('No confirmed records yet', { exact: true })).toBeVisible();
 }
 
@@ -159,7 +166,7 @@ async function rejectedLoginRecovery(h) {
   h.step('actual_wrong_credentials_401_and_same_form_recovery');
   const { page, expect } = h;
   await page.goto(h.options.browserOrigin + '/login?reauth=1');
-  await expect(page.getByRole('heading', { name: 'Welcome back', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Teacher sign in', exact: true })).toBeVisible();
   await page.getByLabel('Username', { exact: true }).fill('demo-a');
   // Deliberately invalid public test input, never a private credential.
   await page.getByLabel('Password', { exact: true }).fill('fusion-r2-deliberately-invalid');
@@ -172,9 +179,7 @@ async function rejectedLoginRecovery(h) {
   h.check('Wrong credentials receive the actual provider 401', response.status() === 401);
   await expect(page.getByText('Unable to sign in', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Username', { exact: true })).toHaveValue('demo-a');
-  await expect(page.getByLabel('Password', { exact: true })).toHaveValue(
-    'fusion-r2-deliberately-invalid',
-  );
+  await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
   const anonymous = await h.call('/api/v1/auth/session');
   h.check(

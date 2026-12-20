@@ -3,7 +3,7 @@ import { runtimeConfig } from '../config/runtime';
 import { realmName } from './realm';
 import { prepareUiAssets } from './ui-assets';
 import { artworkAssets } from '../components/artwork-assets';
-const SHELL_CACHE = realmName('ppdk.app-shell.v1');
+const SHELL_CACHE = realmName('ppdk.app-shell.v2');
 interface PrecacheManifest {
   version: number;
   runtime: string;

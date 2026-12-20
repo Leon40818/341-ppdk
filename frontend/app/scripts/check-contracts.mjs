@@ -7,6 +7,7 @@ const read = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const api = read('../contracts/http/openapi.json');
 const cases = read('src/mocks/cases.json');
 const activities = read('src/mocks/activities.json').activities;
+const activitiesMs = read('src/mocks/activities_ms.json').activities;
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 formats(ajv);
 ajv.addSchema({ ...api, $id: 'urn:ppdk:openapi' });
@@ -36,11 +37,11 @@ const ops = Object.entries(api.paths).flatMap(([p, methods]) =>
     .map(([method, spec]) => ({ p, method, spec })),
 );
 if (
-  cases.length !== 23 ||
-  new Set(cases.map((c) => c.operationId)).size !== 23 ||
-  ops.length !== 23
+  cases.length !== 25 ||
+  new Set(cases.map((c) => c.operationId)).size !== 25 ||
+  ops.length !== 25
 )
-  throw new Error('Expected 23 unique operations');
+  throw new Error('Expected 25 unique operations');
 for (const { p, method, spec } of ops) {
   const c = cases.find((c) => c.operationId === spec.operationId);
   if (!c || c.path !== p || c.method.toLowerCase() !== method)
@@ -73,17 +74,44 @@ for (const activity of activities) {
 }
 if (items !== 25) throw new Error('Expected 25 total items, got ' + items);
 if (resources !== 100) throw new Error('Expected 100 total resources, got ' + resources);
+let resourcesMs = 0;
+let itemsMs = 0;
+if (activitiesMs.length !== 5)
+  throw new Error('Expected 5 localized BM activities, got ' + activitiesMs.length);
+for (const activity of activitiesMs) {
+  validate({ $ref: '#/components/schemas/ActivityDefinition' }, activity, activity.id + ' (ms)');
+  if (activity.locale !== 'ms')
+    throw new Error('Expected ms locale for localized activity ' + activity.id);
+  const { digest, ...rest } = activity;
+  if (hash(JSON.stringify(canonical(rest))) !== digest)
+    throw new Error('Localized activity digest mismatch ' + activity.id);
+  itemsMs += activity.items.length;
+  for (const r of activity.resources) {
+    const file = path.resolve('public', '.' + r.url);
+    if (!file.startsWith(path.resolve('public/content') + path.sep))
+      throw new Error('Unsafe localized resource URL');
+    const bytes = fs.readFileSync(file);
+    if (bytes.length !== r.bytes || hash(bytes) !== r.sha256)
+      throw new Error('Localized resource bytes mismatch ' + r.url);
+    resourcesMs++;
+  }
+}
+if (itemsMs !== 21) throw new Error('Expected 21 localized BM items, got ' + itemsMs);
+if (resourcesMs !== 84) throw new Error('Expected 84 localized BM resources, got ' + resourcesMs);
 const f = read('src/mocks/fixtures.json');
 const { bundleDigest, ...bundle } = f.readBundle;
 if (hash(JSON.stringify(canonical(bundle))) !== bundleDigest)
   throw new Error('Bundle digest mismatch');
 console.log(
   JSON.stringify({
-    operations: 23,
+    operations: 25,
     schemaChecks: checked,
     activities: activities.length,
+    localizedActivitiesMs: activitiesMs.length,
     items,
+    localizedItemsMs: itemsMs,
     resources,
+    localizedResourcesMs: resourcesMs,
     contractSha256: hash(fs.readFileSync('../contracts/http/openapi.json')),
   }),
 );

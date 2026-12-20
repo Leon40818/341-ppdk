@@ -67,6 +67,7 @@ it('precaches all lazy chunks listed in precache-manifest.json without overwriti
   );
 
   await prepareAppShell();
+  expect(caches.open).toHaveBeenCalledWith('ppdk.app-shell.v2');
   expect(stubs.prepareUiAssets).toHaveBeenCalledTimes(1);
   expect(stored.has('/index.html')).toBe(true);
   expect(stored.has('https://localhost:43429/assets/LearnerArea-2.js')).toBe(true);
