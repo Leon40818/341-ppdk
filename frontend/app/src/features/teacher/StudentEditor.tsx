@@ -4,12 +4,25 @@ import type { DTO, Student } from '../../api/types';
 import { Button } from '../../components/Button';
 import { navigate } from '../../routes/navigation';
 import { useNavigationGuard, type NavigationIntent } from '../../routes/useNavigationGuard';
-import { Avatar, Dialog, Icon, Notice, SettingsSummary } from '../../components/ui';
+import {
+  Avatar,
+  Dialog,
+  FieldValidationCallout,
+  Icon,
+  Notice,
+  SettingsSummary,
+} from '../../components/ui';
 
 const defaults: DTO['StudentCreate'] = {
   alias: '',
   avatarKey: 'AVATAR_1',
-  settings: { optionCount: 3, soundEnabled: false, celebrationEnabled: false, rewardKind: 'STAR' },
+  settings: {
+    optionCount: 3,
+    soundEnabled: false,
+    celebrationEnabled: false,
+    rewardKind: 'STAR',
+    language: 'en',
+  },
 };
 export function StudentEditor({
   student,
@@ -21,7 +34,11 @@ export function StudentEditor({
   onSaved: (student: Student) => void;
 }) {
   const initial = student
-    ? { alias: student.alias, avatarKey: student.avatarKey, settings: student.settings }
+    ? {
+        alias: student.alias,
+        avatarKey: student.avatarKey,
+        settings: { ...student.settings, language: student.settings.language ?? 'en' },
+      }
     : defaults;
   const [baseline, setBaseline] = useState(() => structuredClone(initial));
   const [fieldErrors, setFieldErrors] = useState<{ path: string; message: string }[]>([]);
@@ -90,6 +107,7 @@ export function StudentEditor({
         const allowed = [
           'alias',
           'avatarKey',
+          'language',
           'optionCount',
           'soundEnabled',
           'celebrationEnabled',
@@ -128,7 +146,7 @@ export function StudentEditor({
   if (busy) saveLabel = 'Saving…';
   return (
     <Dialog
-      drawer
+      size={leaving ? 'default' : 'wide'}
       initialFocus={leaving ? 'safe-action' : 'heading'}
       title={leaving ? 'Leave without saving?' : formTitle}
       surfaceId={leaving ? 'S-21' : formSurface}
@@ -217,10 +235,6 @@ export function StudentEditor({
                 )}
               </Notice>
             )}
-            <p className="muted">
-              Use a virtual alias only. Defaults for the next learning session. A current learning
-              session keeps its frozen settings.
-            </p>
             <fieldset disabled={busy}>
               <div className="field" data-field="alias">
                 <label htmlFor="alias">Alias</label>
@@ -228,7 +242,6 @@ export function StudentEditor({
                   id="alias"
                   ref={aliasInput}
                   required
-                  aria-required="true"
                   value={candidate.alias}
                   onChange={(e) => {
                     update({ alias: e.target.value });
@@ -238,11 +251,7 @@ export function StudentEditor({
                   aria-invalid={Boolean(aliasError)}
                   autoComplete="off"
                 />
-                {aliasError && (
-                  <p id="alias-error" role="alert">
-                    {aliasError}
-                  </p>
-                )}
+                <FieldValidationCallout id="alias-error" message={aliasError} />
                 <small id="alias-count" className="muted">
                   {[...candidate.alias].length} / 40 characters
                 </small>
@@ -261,6 +270,28 @@ export function StudentEditor({
                       />
                       <Avatar avatarKey={key} large />
                       <span>Avatar {index + 1}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset data-field="language">
+                <legend>Instructional language</legend>
+                <FieldFeedback errors={fieldErrors} path="language" />
+                <div className="student-editor-pairs">
+                  {(
+                    [
+                      ['en', 'English (EN)'],
+                      ['ms', 'Bahasa Melayu (BM)'],
+                    ] as const
+                  ).map(([lang, label]) => (
+                    <label className="choice-pill" key={lang}>
+                      <input
+                        type="radio"
+                        name="language"
+                        checked={(candidate.settings.language ?? 'en') === lang}
+                        onChange={() => settings({ language: lang })}
+                      />
+                      <span>{label}</span>
                     </label>
                   ))}
                 </div>
@@ -370,10 +401,6 @@ function FieldFeedback({
 }) {
   const matching = errors.filter((error) => error.path.split(/[./]/).at(-1) === path);
   return matching.length ? (
-    <div role="alert">
-      {matching.map((error, index) => (
-        <p key={index}>{error.message}</p>
-      ))}
-    </div>
+    <FieldValidationCallout messages={matching.map((entry) => entry.message)} />
   ) : null;
 }

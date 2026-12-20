@@ -6,22 +6,111 @@
   gap: var(--space-12);
   margin-top: 20px;
 }
-.pagination label {
+.pagination--top {
+  margin-top: 0;
+  margin-bottom: var(--space-16);
+}
+.pagination-size-label {
   margin-right: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
   font-size: 0.875rem;
 }
-.pagination p {
+.pagination-size-label select {
+  width: auto;
+  min-height: 44px;
+}
+.pagination p,
+.pagination-summary {
+  margin: 0;
   font-size: 0.875rem;
   color: var(--muted);
+}
+.pagination-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.pagination-pages {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pagination-page-button {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-8);
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pagination-page-button.is-current {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--surface-raised);
+}
+.pagination-page-button:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pagination-page-button:hover:not(.is-current) {
+    background: var(--subtle);
+  }
+}
+.pagination-ellipsis {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  color: var(--muted);
+  font-weight: 600;
+  user-select: none;
+}
+.pagination-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.pagination-jump-label {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pagination-jump input.pagination-jump-input {
+  width: 64px;
+  min-width: 64px;
+  min-height: 44px;
+  padding: var(--space-8);
+  text-align: center;
+  font-size: 0.9375rem;
+}
+.pagination-jump .pagination-jump-go {
+  min-height: 44px;
+  padding-inline: var(--space-12);
 }
 @media (max-width: 639px) {
   .pagination {
     justify-content: flex-start;
   }
-  .pagination label {
+  .pagination-size-label {
     width: 100%;
   }
-  .pagination p {
+  .pagination p,
+  .pagination-summary {
     flex-basis: 100%;
   }
 }

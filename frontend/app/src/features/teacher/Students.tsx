@@ -1,5 +1,5 @@
 import { ErrorDetails } from '../../components/ErrorDetails';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { DTO, Student } from '../../api/types';
 import { useQuery } from '../../api/useQuery';
@@ -7,41 +7,156 @@ import { navigate } from '../../routes/navigation';
 import { useNavigationGuard, type NavigationIntent } from '../../routes/useNavigationGuard';
 import { Button } from '../../components/Button';
 import { Avatar, Dialog, Icon, Identity, Notice, Pagination, Panel } from '../../components/ui';
+import { localeBadge, localeLabel } from '../shared/ActivityPresentation';
+import { rememberStudents } from '../shared/student-cache';
 import { StudentEditor } from './StudentEditor';
 import { ActivitySelection, PlanSummary } from './PlanEditor';
 
+export type StudentSortBy = 'createdAt' | 'alias' | 'lastActivityAt';
+export type StudentSortDir = 'asc' | 'desc';
+
+function parseStudentSortBy(raw: string | null): StudentSortBy {
+  if (raw === 'alias' || raw === 'lastActivityAt' || raw === 'createdAt') return raw;
+  return 'createdAt';
+}
+
+function parseStudentSortDir(raw: string | null): StudentSortDir {
+  return raw === 'asc' ? 'asc' : 'desc';
+}
+
+function formatLatestActivity(iso?: string | null): string | undefined {
+  if (!iso) return undefined;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return undefined;
+  return new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeZone: 'Asia/Kuala_Lumpur',
+  }).format(new Date(ms));
+}
+
+function normalizeSearchQuery(raw: string): string {
+  return [...raw.normalize('NFC').trim()].slice(0, 40).join('');
+}
+
+function clampSearchInput(raw: string): string {
+  return [...raw].slice(0, 40).join('');
+}
+
+type StudentListState = {
+  page: number;
+  pageSize: number;
+  archived: boolean;
+  q: string;
+  sortBy: StudentSortBy;
+  sortDir: StudentSortDir;
+};
+
 export function Students() {
-  const params = new URLSearchParams(location.search);
-  const [page, setPage] = useState(() => Math.max(0, Number(params.get('page')) || 0));
-  const [pageSize, setPageSize] = useState(() =>
-    [20, 50].includes(Number(params.get('pageSize'))) ? Number(params.get('pageSize')) : 20,
-  );
-  const [includeArchived, setArchived] = useState(params.get('archived') === '1');
+  const [listState, setListState] = useState<StudentListState>(() => {
+    const params = new URLSearchParams(location.search);
+    const parsedPage = Number(params.get('page'));
+    const parsedSize = Number(params.get('pageSize'));
+    return {
+      page: Number.isFinite(parsedPage) && parsedPage > 0 ? Math.trunc(parsedPage) : 0,
+      pageSize: [10, 20, 50].includes(parsedSize) ? parsedSize : 20,
+      archived: params.get('archived') === '1',
+      q: normalizeSearchQuery(params.get('q') ?? ''),
+      sortBy: parseStudentSortBy(params.get('sortBy')),
+      sortDir: parseStudentSortDir(params.get('sortDir')),
+    };
+  });
+  const listStateRef = useRef(listState);
+  listStateRef.current = listState;
+  const { page, pageSize, archived: includeArchived, q: appliedQuery, sortBy, sortDir } = listState;
+  const [searchInput, setSearchInput] = useState(appliedQuery);
   const [adding, setAdding] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selectedMap, setSelectedMap] = useState<Map<string, Student>>(() => new Map());
   const [recipients, setRecipients] = useState<Student[]>();
   const switchedView = useRef(false);
+  const searchInputId = useId();
+  const sortById = useId();
+  const sortDirId = useId();
+
   useEffect(() => {
     if (!switchedView.current) return;
     switchedView.current = false;
     document.querySelector<HTMLElement>('main h1')?.focus();
   }, [recipients]);
-  const result = useQuery(`students:${page}:${pageSize}:${includeArchived}`, () =>
-    api.students({ page, pageSize, includeArchived }),
-  );
-  const selectable = result.data?.items.filter((s) => !s.archived) ?? [];
-  const selectedStudents = selectable.filter((s) => selected.includes(s.id));
-  function changePage(nextPage: number, size = pageSize, archived = includeArchived) {
-    setPage(nextPage);
-    setPageSize(size);
-    setArchived(archived);
-    setSelected([]);
-    const next = new URLSearchParams({
-      page: String(nextPage),
-      pageSize: String(size),
-      archived: archived ? '1' : '0',
+
+  function syncUrl(next: StudentListState) {
+    const queryParams = new URLSearchParams({
+      page: String(next.page),
+      pageSize: String(next.pageSize),
+      archived: next.archived ? '1' : '0',
     });
-    history.replaceState(history.state, '', location.pathname + '?' + next);
+    if (next.q) queryParams.set('q', next.q);
+    if (next.sortBy !== 'createdAt') queryParams.set('sortBy', next.sortBy);
+    if (next.sortDir !== 'desc') queryParams.set('sortDir', next.sortDir);
+    history.replaceState(history.state, '', location.pathname + '?' + queryParams);
+  }
+
+  function updateListState(patch: Partial<StudentListState>) {
+    const next: StudentListState = { ...listStateRef.current, ...patch };
+    listStateRef.current = next;
+    setListState(next);
+    syncUrl(next);
+  }
+
+  useEffect(() => {
+    const normalized = normalizeSearchQuery(searchInput);
+    if (normalized === appliedQuery) return;
+    const timer = setTimeout(() => {
+      updateListState({ page: 0, q: normalized });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput, appliedQuery]);
+
+  function clearSearch() {
+    setSearchInput('');
+    if (listStateRef.current.q !== '' || listStateRef.current.page !== 0) {
+      updateListState({ page: 0, q: '' });
+    }
+  }
+
+  const result = useQuery(
+    `students:${page}:${pageSize}:${includeArchived}:${appliedQuery}:${sortBy}:${sortDir}`,
+    () =>
+      api.students({
+        page,
+        pageSize,
+        includeArchived,
+        ...(appliedQuery ? { q: appliedQuery } : {}),
+        sortBy,
+        sortDir,
+      }),
+  );
+  useEffect(() => {
+    const pageItems = result.data?.items;
+    if (!pageItems) return;
+    rememberStudents(pageItems);
+    setSelectedMap((current) => {
+      if (current.size === 0) return current;
+      let changed = false;
+      const next = new Map(current);
+      for (const item of pageItems) {
+        if (next.has(item.id)) {
+          if (item.archived) {
+            next.delete(item.id);
+            changed = true;
+          } else if (next.get(item.id) !== item) {
+            next.set(item.id, item);
+            changed = true;
+          }
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [result.data]);
+  const selectable = result.data?.items.filter((s) => !s.archived) ?? [];
+  const selectedOnPageCount = selectable.filter((s) => selectedMap.has(s.id)).length;
+  const allSelectedStudents = [...selectedMap.values()].filter((s) => !s.archived);
+  function changePage(nextPage: number, size = pageSize, archived = includeArchived) {
+    updateListState({ page: nextPage, pageSize: size, archived });
   }
   if (recipients)
     return (
@@ -50,7 +165,7 @@ export function Students() {
         onClose={() => {
           switchedView.current = true;
           setRecipients(undefined);
-          setSelected([]);
+          setSelectedMap(new Map());
         }}
       />
     );
@@ -58,23 +173,99 @@ export function Students() {
     <>
       <Identity
         title="Students"
-        subtitle="Open a student profile, or select students on this page to set their activities."
+        subtitle="Manage student profiles or select students to arrange activities together."
       >
         <Button onClick={() => setAdding(true)}>Add student</Button>
       </Identity>
       <section aria-label="Student profiles">
+        <search className="students-toolbar" aria-label="Search and sort students">
+          <div className="students-search-field">
+            <label htmlFor={searchInputId}>Search by alias</label>
+            <div className="students-search-input-wrap">
+              <input
+                id={searchInputId}
+                type="search"
+                value={searchInput}
+                placeholder="Filter student aliases…"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                onChange={(e) => setSearchInput(clampSearchInput(e.target.value))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    const normalized = normalizeSearchQuery(searchInput);
+                    if (normalized !== listStateRef.current.q) {
+                      updateListState({ page: 0, q: normalized });
+                    }
+                  }
+                }}
+              />
+              {searchInput.length > 0 && (
+                <button
+                  type="button"
+                  className="students-search-clear"
+                  aria-label="Clear student search"
+                  onClick={clearSearch}
+                >
+                  <Icon name="close" size={18} />
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="students-sort-group">
+            <div className="students-sort-field">
+              <label htmlFor={sortById}>Sort by</label>
+              <select
+                id={sortById}
+                value={sortBy}
+                onChange={(e) =>
+                  updateListState({ page: 0, sortBy: parseStudentSortBy(e.target.value) })
+                }
+              >
+                <option value="createdAt">Created date</option>
+                <option value="alias">Alias</option>
+                <option value="lastActivityAt">Latest activity</option>
+              </select>
+            </div>
+            <div className="students-sort-field">
+              <label htmlFor={sortDirId}>Order</label>
+              <select
+                id={sortDirId}
+                value={sortDir}
+                onChange={(e) =>
+                  updateListState({ page: 0, sortDir: parseStudentSortDir(e.target.value) })
+                }
+              >
+                <option value="desc">Descending</option>
+                <option value="asc">Ascending</option>
+              </select>
+            </div>
+          </div>
+        </search>
         <div className="students-filter">
           <label className="check-label">
             <input
               type="checkbox"
               disabled={!selectable.length || result.loading}
-              checked={selectable.length > 0 && selectedStudents.length === selectable.length}
+              checked={selectable.length > 0 && selectedOnPageCount === selectable.length}
               ref={(element) => {
                 if (element)
                   element.indeterminate =
-                    selectedStudents.length > 0 && selectedStudents.length < selectable.length;
+                    selectedOnPageCount > 0 && selectedOnPageCount < selectable.length;
               }}
-              onChange={(e) => setSelected(e.target.checked ? selectable.map((s) => s.id) : [])}
+              onChange={(e) =>
+                setSelectedMap((current) => {
+                  const next = new Map(current);
+                  if (e.target.checked) {
+                    for (const student of selectable) next.set(student.id, student);
+                  } else {
+                    for (const student of selectable) next.delete(student.id);
+                  }
+                  return next;
+                })
+              }
             />
             Select all on this page ({selectable.length})
           </label>
@@ -103,58 +294,76 @@ export function Students() {
         )}
         {result.data && (
           <>
+            {(result.data.total > 0 || page > 0) && (
+              <Pagination
+                position="top"
+                page={page}
+                pageSize={pageSize}
+                total={result.data.total}
+                onPage={(next) => changePage(next)}
+                onPageSize={(size) => changePage(0, size)}
+              />
+            )}
             <ul className="student-list">
-              {result.data.items.map((student) => (
-                <li className="student-row" key={student.id}>
-                  <label className="student-select">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${student.alias}`}
-                      disabled={student.archived}
-                      checked={selectedStudents.some((s) => s.id === student.id)}
-                      onChange={(e) =>
-                        setSelected((current) =>
-                          e.target.checked
-                            ? [...current, student.id]
-                            : current.filter((id) => id !== student.id),
-                        )
-                      }
-                    />
-                  </label>
-                  <Avatar avatarKey={student.avatarKey} />
-                  <div className="grow">
-                    <h2>{student.alias}</h2>
-                    <p className="muted">
-                      {student.settings.optionCount} picture choices · Sound{' '}
-                      {student.settings.soundEnabled ? 'on' : 'off'}
-                    </p>
-                    {student.archived && (
-                      <p className="muted">Archived students cannot receive new activities.</p>
-                    )}
-                  </div>
-                  {student.archived && <span className="badge">Archived</span>}
-                  <a className="button secondary" href={`/teacher/students/${student.id}`}>
-                    Open profile
-                  </a>
-                </li>
-              ))}
+              {result.data.items.map((student) => {
+                const latestLabel = formatLatestActivity(student.lastActivityAt);
+                return (
+                  <li className="student-row" key={student.id}>
+                    <label className="student-select">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${student.alias}`}
+                        disabled={student.archived}
+                        checked={!student.archived && selectedMap.has(student.id)}
+                        onChange={(e) =>
+                          setSelectedMap((current) => {
+                            const next = new Map(current);
+                            if (e.target.checked) next.set(student.id, student);
+                            else next.delete(student.id);
+                            return next;
+                          })
+                        }
+                      />
+                    </label>
+                    <Avatar avatarKey={student.avatarKey} />
+                    <div className="grow">
+                      <div className="activity-row-heading">
+                        <h2>{student.alias}</h2>
+                        <span
+                          className="badge locale-badge"
+                          aria-label={`Instructional language: ${localeLabel(student.settings.language)}`}
+                        >
+                          {localeBadge(student.settings.language)}
+                        </span>
+                      </div>
+                      <p className="muted">
+                        {localeLabel(student.settings.language)} · {student.settings.optionCount}{' '}
+                        picture choices · Sound {student.settings.soundEnabled ? 'on' : 'off'}
+                        {latestLabel ? ` · Latest activity ${latestLabel}` : ''}
+                      </p>
+                      {student.archived && (
+                        <p className="muted">Archived students cannot receive new activities.</p>
+                      )}
+                    </div>
+                    {student.archived && <span className="badge">Archived</span>}
+                    <a className="button secondary" href={`/teacher/students/${student.id}`}>
+                      Open profile
+                    </a>
+                  </li>
+                );
+              })}
             </ul>
             {!result.data.items.length && (
-              <div className="empty">
-                <h2>{result.data.total ? 'No students on this page' : 'Add your first student'}</h2>
-                <p className="muted">
-                  {result.data.total
-                    ? 'Return to the first page to see your students.'
-                    : 'Use a virtual alias to prepare learning activities.'}
-                </p>
-                {result.data.total ? (
-                  <Button onClick={() => changePage(0)}>Back to first page</Button>
-                ) : (
-                  <Button onClick={() => setAdding(true)}>Add student</Button>
-                )}
-              </div>
+              <StudentsEmptyState
+                total={result.data.total}
+                appliedQuery={appliedQuery}
+                onFirstPage={() => changePage(0)}
+                onClearSearch={clearSearch}
+                onAddStudent={() => setAdding(true)}
+              />
             )}
             <Pagination
+              position="bottom"
               page={page}
               pageSize={pageSize}
               total={result.data.total}
@@ -163,22 +372,22 @@ export function Students() {
             />
           </>
         )}
-        {selectedStudents.length > 0 && (
+        {allSelectedStudents.length > 0 && (
           <div className="batch-selection-bar" role="region" aria-label="Selected students">
             <p role="status">
-              {selectedStudents.length} {selectedStudents.length === 1 ? 'student' : 'students'}{' '}
-              selected on this page
+              {allSelectedStudents.length}{' '}
+              {allSelectedStudents.length === 1 ? 'student' : 'students'} selected
             </p>
             <div className="actions">
               <Button
                 onClick={() => {
                   switchedView.current = true;
-                  setRecipients(selectedStudents);
+                  setRecipients(allSelectedStudents);
                 }}
               >
                 Set activities
               </Button>
-              <Button variant="quiet" onClick={() => setSelected([])}>
+              <Button variant="quiet" onClick={() => setSelectedMap(new Map())}>
                 Clear selection
               </Button>
             </div>
@@ -198,6 +407,48 @@ export function Students() {
   );
 }
 
+function StudentsEmptyState({
+  total,
+  appliedQuery,
+  onFirstPage,
+  onClearSearch,
+  onAddStudent,
+}: {
+  total: number;
+  appliedQuery: string;
+  onFirstPage: () => void;
+  onClearSearch: () => void;
+  onAddStudent: () => void;
+}) {
+  if (total > 0) {
+    return (
+      <div className="empty">
+        <h2>No students on this page</h2>
+        <p className="muted">Return to the first page to see your students.</p>
+        <Button onClick={onFirstPage}>Back to first page</Button>
+      </div>
+    );
+  }
+  if (appliedQuery) {
+    return (
+      <div className="empty">
+        <h2>No students match your search</h2>
+        <p className="muted">{`No student aliases matched "${appliedQuery}".`}</p>
+        <Button variant="secondary" onClick={onClearSearch}>
+          Clear search
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="empty">
+      <h2>Add your first student</h2>
+      <p className="muted">Add a student profile to start arranging activities.</p>
+      <Button onClick={onAddStudent}>Add student</Button>
+    </div>
+  );
+}
+
 type Recipient = {
   student: Student;
   plan?: DTO['Plan'];
@@ -207,9 +458,15 @@ type Recipient = {
   refreshed?: boolean;
 };
 /** Sequential individual writes preserve each success and never silently refresh an ETag. */
-function BatchActivities({ students, onClose }: { students: Student[]; onClose: () => void }) {
+export function BatchActivities({
+  students,
+  onClose,
+}: {
+  students: Student[];
+  onClose: () => void;
+}) {
   const data = useQuery('batch:' + students.map((s) => s.id).join(','), async () => {
-    const catalog = await api.activities();
+    const catalog = await api.activities('en');
     const rows: Recipient[] = await Promise.all(
       students.map(async (student) => {
         try {
@@ -232,7 +489,11 @@ function BatchActivities({ students, onClose }: { students: Student[]; onClose: 
     return { catalog, rows };
   });
   const [rows, setRows] = useState<Recipient[]>();
-  const recipients = rows ?? data.data?.rows ?? [];
+  const [removedIds, setRemovedIds] = useState<Set<string>>(() => new Set());
+  const activeStudents = students.filter((student) => !removedIds.has(student.id));
+  const recipients = (rows ?? data.data?.rows ?? []).filter(
+    (row) => !removedIds.has(row.student.id),
+  );
   const [entries, setEntries] = useState<DTO['PlanEntry'][]>([]);
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
@@ -257,6 +518,11 @@ function BatchActivities({ students, onClose }: { students: Student[]; onClose: 
     );
   }
   const eligible = targets.filter((row) => row.plan && row.reviewed);
+  const reviewableRows = targets.filter(
+    (row) =>
+      Boolean(row.plan) && (row.status === 'ready' || (row.status === 'failed' && row.refreshed)),
+  );
+  const allReviewed = reviewableRows.length > 0 && reviewableRows.every((row) => row.reviewed);
   const updated = recipients.filter((row) => row.status === 'updated').length;
   async function apply() {
     if (
@@ -318,20 +584,200 @@ function BatchActivities({ students, onClose }: { students: Student[]; onClose: 
     else if (next) navigate(next.path, next.replace);
     else onClose();
   }
+  function requestExit() {
+    if (busy) return;
+    if (entries.length > 0 && targets.length > 0) setLeaving(true);
+    else leave();
+  }
+  function toggleReviewAll() {
+    if (busy || !entries.length || !reviewableRows.length || !data.data) return;
+    const nextReviewed = !allReviewed;
+    setRows((current) =>
+      (current ?? data.data!.rows).map((row) =>
+        row.plan && (row.status === 'ready' || (row.status === 'failed' && row.refreshed))
+          ? { ...row, reviewed: nextReviewed }
+          : row,
+      ),
+    );
+  }
+  const recipientSection = data.data && (
+    <div className="stack batch-review-section">
+      <div className="row between batch-review-header">
+        <h2>{started ? 'Per-student results' : 'Review each student'}</h2>
+        {reviewableRows.length > 0 && (
+          <Button
+            variant="secondary"
+            disabled={busy || !entries.length}
+            aria-pressed={allReviewed}
+            onClick={toggleReviewAll}
+          >
+            {allReviewed ? 'Unreview all' : 'Review all'}
+          </Button>
+        )}
+      </div>
+      {started && (
+        <p role="status">
+          {updated} updated · {recipients.filter((r) => r.status === 'failed').length} not updated ·{' '}
+          {recipients.filter((r) => r.status === 'kept').length} kept unchanged
+        </p>
+      )}
+      <div className="stack">
+        {recipients.map((row) => (
+          <Panel
+            key={row.student.id}
+            title={row.student.alias}
+            className={row.status === 'failed' ? 'batch-failed' : ''}
+            action={
+              !started && !busy && activeStudents.length > 1 ? (
+                <button
+                  type="button"
+                  className="batch-remove-student"
+                  aria-label={`Remove ${row.student.alias} from batch`}
+                  title={`Remove ${row.student.alias}`}
+                  onClick={() =>
+                    setRemovedIds((current) => {
+                      if (activeStudents.length <= 1) return current;
+                      const next = new Set(current);
+                      next.add(row.student.id);
+                      return next;
+                    })
+                  }
+                >
+                  <Icon name="close" size={20} />
+                </button>
+              ) : undefined
+            }
+          >
+            <p>
+              <strong>
+                {row.status === 'failed' && <Icon name="warning" />}
+                {
+                  {
+                    ready: 'Ready for review',
+                    updated: 'Updated',
+                    failed: 'Not updated',
+                    kept: 'Kept unchanged',
+                  }[row.status]
+                }
+              </strong>
+              {row.reason ? ` — ${row.reason}` : ''}
+            </p>
+            <div className="batch-comparison">
+              <div>
+                <h3>
+                  {row.status === 'updated' && 'Before'}
+                  {row.status !== 'updated' &&
+                    (row.refreshed ? 'Latest saved activities' : 'Saved activities')}
+                </h3>
+                {row.plan ? (
+                  <PlanSummary entries={row.plan.entries} catalog={data.data!.catalog} />
+                ) : (
+                  <p>Current plan unavailable</p>
+                )}
+              </div>
+              <div>
+                <h3>{row.status === 'updated' ? 'Now saved' : 'New activities'}</h3>
+                <PlanSummary entries={entries} catalog={data.data!.catalog} />
+              </div>
+            </div>
+            {row.plan &&
+              entries.length === row.plan.entries.length &&
+              entries.every(
+                (entry, index) =>
+                  entry.activityId === row.plan!.entries[index].activityId &&
+                  entry.activityVersion === row.plan!.entries[index].activityVersion,
+              ) && (
+                <p className="muted">
+                  Saved contents match your selection.
+                  {row.status === 'failed' && ' Review the newer version before retrying.'}
+                </p>
+              )}
+            {row.status === 'ready' && (
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  disabled={busy || !entries.length}
+                  checked={row.reviewed}
+                  onChange={(e) => change(row.student.id, { reviewed: e.target.checked })}
+                />
+                I reviewed {row.student.alias}'s current and new activities
+              </label>
+            )}
+            {row.status === 'failed' && (
+              <div className="actions">
+                {!row.refreshed && (
+                  <Button variant="secondary" pending={busy} onClick={() => void refresh(row)}>
+                    Load latest for {row.student.alias}
+                  </Button>
+                )}
+                {row.refreshed && (
+                  <>
+                    <label className="check-label">
+                      <input
+                        type="checkbox"
+                        disabled={busy}
+                        checked={row.reviewed}
+                        onChange={(e) => change(row.student.id, { reviewed: e.target.checked })}
+                      />
+                      I reviewed latest; apply my selection to {row.student.alias}
+                    </label>
+                    <Button
+                      variant="quiet"
+                      disabled={busy}
+                      onClick={() =>
+                        change(row.student.id, {
+                          status: 'kept',
+                          reviewed: false,
+                          reason: 'Latest saved activities retained.',
+                        })
+                      }
+                    >
+                      Keep latest for {row.student.alias}
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+            {row.status === 'updated' && (
+              <a className="button secondary" href={`/teacher/students/${row.student.id}/plan`}>
+                Adjust activities for {row.student.alias}
+              </a>
+            )}
+          </Panel>
+        ))}
+      </div>
+      <div className="actions between task-action-bar">
+        <Button variant="quiet" disabled={busy} onClick={requestExit}>
+          {started || !targets.length ? 'Back to students' : 'Cancel'}
+        </Button>
+        {targets.length > 0 && (
+          <Button
+            pending={busy}
+            disabled={!entries.length || eligible.length !== targets.length}
+            onClick={() => void apply()}
+          >
+            {busy
+              ? 'Applying…'
+              : `${started ? 'Retry' : 'Apply to'} ${targets.length} ${targets.length === 1 ? 'student' : 'students'}`}
+          </Button>
+        )}
+        {targets.length > 0 && eligible.length !== targets.length && (
+          <p className="muted batch-retry-guidance">
+            Review each pending row, or keep its latest plan. Only reviewed rows will be retried.
+          </p>
+        )}
+      </div>
+    </div>
+  );
   return (
     <>
       <Identity
-        title={`Set activities for ${students.length} ${students.length === 1 ? 'student' : 'students'}`}
-        subtitle="Applies to the next learning session. Current learning keeps its frozen activities and settings."
+        title={`Set activities for ${activeStudents.length} ${activeStudents.length === 1 ? 'student' : 'students'}`}
+        subtitle="Arrange 1–3 activities for the next learning session."
+        onBack={requestExit}
+        backLabel="Back to students"
+        backDisabled={busy}
       />
-      <details className="disclosure">
-        <summary>Selected students ({students.length})</summary>
-        <ul>
-          {students.map((student) => (
-            <li key={student.id}>{student.alias}</li>
-          ))}
-        </ul>
-      </details>
       {data.loading && <p role="status">Loading activities and each student's current plan…</p>}
       {data.error && (
         <Notice
@@ -342,170 +788,30 @@ function BatchActivities({ students, onClose }: { students: Student[]; onClose: 
           <ErrorDetails error={data.error} />
         </Notice>
       )}
-      {data.data && (
-        <>
-          {!started && (
-            <ActivitySelection
-              entries={entries}
-              catalog={data.data.catalog}
-              disabled={busy}
-              onChange={(next) => {
-                setEntries(next);
-                setRows((current) =>
-                  (current ?? data.data!.rows).map((row) => ({ ...row, reviewed: false })),
-                );
-              }}
-            />
-          )}
-          {started && (
+      {data.data && !started && (
+        <ActivitySelection
+          entries={entries}
+          catalog={data.data.catalog}
+          disabled={busy}
+          onChange={(next) => {
+            setEntries(next);
+            setRows((current) =>
+              (current ?? data.data!.rows).map((row) => ({ ...row, reviewed: false })),
+            );
+          }}
+        >
+          {recipientSection}
+        </ActivitySelection>
+      )}
+      {data.data && started && (
+        <div className="plan-workspace-grid">
+          <div className="plan-column-available">
             <Panel title="Selected activities for the next session">
               <PlanSummary entries={entries} catalog={data.data.catalog} />
             </Panel>
-          )}
-          <h2 className="section-gap">{started ? 'Per-student results' : 'Review each student'}</h2>
-          {started && (
-            <p role="status">
-              {updated} updated · {recipients.filter((r) => r.status === 'failed').length} not
-              updated · {recipients.filter((r) => r.status === 'kept').length} kept unchanged
-            </p>
-          )}
-          <div className="stack">
-            {recipients.map((row) => (
-              <Panel
-                key={row.student.id}
-                title={row.student.alias}
-                className={row.status === 'failed' ? 'batch-failed' : ''}
-              >
-                <p>
-                  <strong>
-                    {row.status === 'failed' && <Icon name="warning" />}
-                    {
-                      {
-                        ready: 'Ready for review',
-                        updated: 'Updated',
-                        failed: 'Not updated',
-                        kept: 'Kept unchanged',
-                      }[row.status]
-                    }
-                  </strong>
-                  {row.reason ? ` — ${row.reason}` : ''}
-                </p>
-                <div className="batch-comparison">
-                  <div>
-                    <h3>
-                      {row.status === 'updated' && 'Before'}
-                      {row.status !== 'updated' &&
-                        (row.refreshed ? 'Latest saved activities' : 'Saved activities')}
-                    </h3>
-                    {row.plan ? (
-                      <PlanSummary entries={row.plan.entries} catalog={data.data!.catalog} />
-                    ) : (
-                      <p>Current plan unavailable</p>
-                    )}
-                  </div>
-                  <div>
-                    <h3>{row.status === 'updated' ? 'Now saved' : 'New activities'}</h3>
-                    <PlanSummary entries={entries} catalog={data.data!.catalog} />
-                  </div>
-                </div>
-                {row.plan &&
-                  entries.length === row.plan.entries.length &&
-                  entries.every(
-                    (entry, index) =>
-                      entry.activityId === row.plan!.entries[index].activityId &&
-                      entry.activityVersion === row.plan!.entries[index].activityVersion,
-                  ) && (
-                    <p className="muted">
-                      Saved contents match your selection.
-                      {row.status === 'failed' && ' Review the newer version before retrying.'}
-                    </p>
-                  )}
-                {row.status === 'ready' && (
-                  <label className="check-label">
-                    <input
-                      type="checkbox"
-                      disabled={busy || !entries.length}
-                      checked={row.reviewed}
-                      onChange={(e) => change(row.student.id, { reviewed: e.target.checked })}
-                    />
-                    I reviewed {row.student.alias}'s current and new activities
-                  </label>
-                )}
-                {row.status === 'failed' && (
-                  <div className="actions">
-                    {!row.refreshed && (
-                      <Button variant="secondary" pending={busy} onClick={() => void refresh(row)}>
-                        Load latest for {row.student.alias}
-                      </Button>
-                    )}
-                    {row.refreshed && (
-                      <>
-                        <label className="check-label">
-                          <input
-                            type="checkbox"
-                            disabled={busy}
-                            checked={row.reviewed}
-                            onChange={(e) => change(row.student.id, { reviewed: e.target.checked })}
-                          />
-                          I reviewed latest; apply my selection to {row.student.alias}
-                        </label>
-                        <Button
-                          variant="quiet"
-                          disabled={busy}
-                          onClick={() =>
-                            change(row.student.id, {
-                              status: 'kept',
-                              reviewed: false,
-                              reason: 'Latest saved activities retained.',
-                            })
-                          }
-                        >
-                          Keep latest for {row.student.alias}
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                )}
-                {row.status === 'updated' && (
-                  <a className="button secondary" href={`/teacher/students/${row.student.id}/plan`}>
-                    Adjust activities for {row.student.alias}
-                  </a>
-                )}
-              </Panel>
-            ))}
           </div>
-          <div className="actions between task-action-bar">
-            <Button
-              variant="quiet"
-              disabled={busy}
-              onClick={() => (entries.length && targets.length ? setLeaving(true) : leave())}
-            >
-              {started || !targets.length ? 'Back to students' : 'Cancel'}
-            </Button>
-            {targets.length > 0 && (
-              <Button
-                pending={busy}
-                disabled={!entries.length || eligible.length !== targets.length}
-                onClick={() => void apply()}
-              >
-                {busy
-                  ? 'Applying…'
-                  : `${started ? 'Retry' : 'Apply to'} ${targets.length} ${targets.length === 1 ? 'student' : 'students'}`}
-              </Button>
-            )}
-            {targets.length > 0 && eligible.length !== targets.length && (
-              <p className="muted batch-retry-guidance">
-                Review each pending row, or keep its latest plan. Only reviewed rows will be
-                retried.
-              </p>
-            )}
-          </div>
-        </>
-      )}
-      {!data.data && (
-        <Button variant="secondary" onClick={onClose}>
-          Back to students
-        </Button>
+          <div className="stack plan-column-selected">{recipientSection}</div>
+        </div>
       )}
       {leaving && (
         <Dialog title="Leave this batch?" onClose={() => setLeaving(false)}>
