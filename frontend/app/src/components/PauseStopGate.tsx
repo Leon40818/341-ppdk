@@ -175,19 +175,13 @@ function PauseActions({
           <Button learner data-safe disabled={disabled || continueDisabled} onClick={onContinue}>
             {copy.continueLearning}
           </Button>
-          {
-            <Button
-              learner
-              variant="secondary"
-              disabled={disabled}
-              onClick={() => onPanel('teacher')}
-            >
-              {copy.askTeacher}
-            </Button>
-          }
+          <Button learner variant="secondary" disabled={disabled || !online} onClick={onTeacher}>
+            {copy.askTeacher}
+          </Button>
           <Button learner variant="quiet" disabled={disabled} onClick={() => onPanel('stop')}>
             {copy.stopThisActivity}
           </Button>
+          {!online && <p className="muted">{copy.onlineRequired}</p>}
         </>
       )}
       {panel === 'stop' && (

@@ -88,6 +88,18 @@ class BrowserSessionTest {
         var account = new TeacherAccountEntity(teacherId, new UsernameVO(" Demo-A "), "unit-only-hash", true);
         assertFalse(account.toString().contains(account.passwordHash()));
         assertEquals("demo-a", account.username().value());
+        assertEquals("demo-a", account.effectiveDisplayName());
+        var named = new TeacherAccountEntity(teacherId, new UsernameVO(" Demo-A "), "Cikgu Aisyah", "unit-only-hash", true);
+        assertEquals("Cikgu Aisyah", named.effectiveDisplayName());
+    }
+
+    @Test
+    void displayNameNormalizesUnicodeAndRejectsInvalidText() {
+        assertEquals("Café Teacher", new edu.usm.ppdk.domain.identity.model.valobj.DisplayNameVO("  Cafe\u0301 Teacher  ").value());
+        for (String bad : new String[]{" ", "\u3000", "a\u0000b", "\ud800", "a".repeat(101)}) {
+            assertEquals("VALIDATION_FAILED", assertThrows(BusinessException.class,
+                    () -> new edu.usm.ppdk.domain.identity.model.valobj.DisplayNameVO(bad)).code());
+        }
     }
 
     @Test

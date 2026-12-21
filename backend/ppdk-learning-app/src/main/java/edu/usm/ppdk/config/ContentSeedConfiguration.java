@@ -30,8 +30,28 @@ public class ContentSeedConfiguration {
                 var source=mapper.readValue(input,Map.class);
                 var definitions=((List<?>)source.get("activities")).stream().map(mapper::writeValueAsString).toList();
                 boolean dryRun=environment.getProperty("ppdk.seed.content.dry-run",Boolean.class,false);
-                int count=seed.seedContent(definitions,dryRun);LOG.info("Content seed checkedDefinitions={} dryRun={}",count,dryRun);
+                int count=seed.seedContent(definitions,dryRun);
+                int localized=seed.seedLocalizations(loadResource(mapper,"seed/activities_ms.json"),dryRun,false);
+                LOG.info("Content seed checkedDefinitions={} checkedLocalizations={} dryRun={}",count,localized,dryRun);
             }
         };
+    }
+
+    @Bean
+    @org.springframework.core.annotation.Order(35)
+    ApplicationRunner seedBilingualLocalizations(ICurriculumSeedCase seed){
+        return args -> {
+            var mapper=JsonMapper.builder().build();
+            int seeded=seed.seedLocalizations(loadResource(mapper,"seed/activities_ms.json"),false,true);
+            LOG.info("Bilingual localization seed verifiedAndSynced={}",seeded);
+        };
+    }
+
+    private List<String> loadResource(JsonMapper mapper,String resource) throws Exception {
+        try(var input=getClass().getClassLoader().getResourceAsStream(resource)){
+            if(input==null)throw new IllegalStateException("Content seed resource is missing: "+resource);
+            var source=mapper.readValue(input,Map.class);
+            return ((List<?>)source.get("activities")).stream().map(mapper::writeValueAsString).toList();
+        }
     }
 }

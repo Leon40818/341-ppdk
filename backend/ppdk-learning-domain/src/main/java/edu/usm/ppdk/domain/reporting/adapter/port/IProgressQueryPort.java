@@ -7,4 +7,5 @@ public interface IProgressQueryPort {
     Optional<AttemptDetailVO> detail(TeacherId owner,UUID attemptId);
     ProgressSummaryVO summary(TeacherId owner,StudentId student,ReportFilterVO filter);
     AttemptPageVO list(TeacherId owner,StudentId student,ReportFilterVO filter,int page,int pageSize);
+    StudentContextPageVO listContexts(TeacherId owner,StudentId student,ReportFilterVO filter,int page,int pageSize);
 }

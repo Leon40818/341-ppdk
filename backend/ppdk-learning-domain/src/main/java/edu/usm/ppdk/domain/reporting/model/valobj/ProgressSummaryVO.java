@@ -6,12 +6,29 @@ import java.time.Instant;
 import java.util.Objects;
 
 /** 统计只使用整数累计值，不平均每次练习的百分比。 */
-public record ProgressSummaryVO(CountsVO counts,long completedCount,long finishedWithSkipsCount,long endedEarlyCount,long rewardCount,Instant latestReceivedAt) {
+public record ProgressSummaryVO(CountsVO counts, long completedCount, long finishedWithSkipsCount, long endedEarlyCount,
+                                long rewardCount, Instant latestReceivedAt,
+                                long plannedActivityCount, long completedActivityCount, long unstartedActivityCount) {
     public ProgressSummaryVO {
         Objects.requireNonNull(counts);
-        if(completedCount<0 || finishedWithSkipsCount<0 || endedEarlyCount<0 || rewardCount<0)throw new IllegalArgumentException("Negative report count");
+        if (completedCount < 0 || finishedWithSkipsCount < 0 || endedEarlyCount < 0 || rewardCount < 0
+                || plannedActivityCount < 0 || completedActivityCount < 0 || unstartedActivityCount < 0
+                || completedActivityCount > plannedActivityCount || unstartedActivityCount > plannedActivityCount
+                || Math.addExact(completedActivityCount, unstartedActivityCount) > plannedActivityCount) {
+            throw new IllegalArgumentException("Invalid report count");
+        }
     }
-    public BigDecimal completionRate(){return ratio(completedCount,Math.addExact(Math.addExact(completedCount,finishedWithSkipsCount),endedEarlyCount));}
+    public ProgressSummaryVO(CountsVO counts, long completedCount, long finishedWithSkipsCount,
+                             long endedEarlyCount, long rewardCount, Instant latestReceivedAt) {
+        this(counts, completedCount, finishedWithSkipsCount, endedEarlyCount, rewardCount, latestReceivedAt, 0, 0, 0);
+    }
+    public BigDecimal sessionCompletionRate() { return ratio(completedActivityCount, plannedActivityCount); }
+    public BigDecimal completionRate() {
+        if (plannedActivityCount > 0) {
+            return sessionCompletionRate();
+        }
+        return ratio(completedCount, Math.addExact(Math.addExact(completedCount, finishedWithSkipsCount), endedEarlyCount));
+    }
     public BigDecimal firstCorrectRate(){return ratio(counts.firstCorrectUnassisted(),counts.firstSubmitted());}
     public BigDecimal responseCoverage(){return ratio(counts.firstSubmitted(),counts.plannedItems());}
     public BigDecimal resolutionRate(){return ratio(counts.resolvedItems(),counts.plannedItems());}

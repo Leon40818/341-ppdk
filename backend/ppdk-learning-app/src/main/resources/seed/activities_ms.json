@@ -1,0 +1,1094 @@
+{
+  "activities": [
+    {
+      "id": "object-recognition",
+      "version": 1,
+      "title": "Objek harian",
+      "type": "SELECT_ONE",
+      "schemaVersion": 1,
+      "locale": "ms",
+      "itemCount": 5,
+      "items": [
+        {
+          "id": "cup",
+          "type": "SELECT_ONE",
+          "instruction": "Cari gambar cawan.",
+          "instructionAudioUrl": "/content/object-recognition/v1/cup-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Cawan",
+              "imageUrl": "/content/object-recognition/v1/cup-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Sudu",
+              "imageUrl": "/content/object-recognition/v1/cup-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Beg",
+              "imageUrl": "/content/object-recognition/v1/cup-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c1"
+        },
+        {
+          "id": "shoe",
+          "type": "SELECT_ONE",
+          "instruction": "Pilih gambar kasut.",
+          "instructionAudioUrl": "/content/object-recognition/v1/shoe-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Topi",
+              "imageUrl": "/content/object-recognition/v1/shoe-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Kasut",
+              "imageUrl": "/content/object-recognition/v1/shoe-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Bola",
+              "imageUrl": "/content/object-recognition/v1/shoe-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c2"
+        },
+        {
+          "id": "book",
+          "type": "SELECT_ONE",
+          "instruction": "Cari gambar buku.",
+          "instructionAudioUrl": "/content/object-recognition/v1/book-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Beg",
+              "imageUrl": "/content/object-recognition/v1/book-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Cawan",
+              "imageUrl": "/content/object-recognition/v1/book-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Buku",
+              "imageUrl": "/content/object-recognition/v1/book-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c3"
+        },
+        {
+          "id": "spoon",
+          "type": "SELECT_ONE",
+          "instruction": "Pilih gambar sudu makan.",
+          "instructionAudioUrl": "/content/object-recognition/v1/spoon-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Sudu",
+              "imageUrl": "/content/object-recognition/v1/spoon-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Kasut",
+              "imageUrl": "/content/object-recognition/v1/spoon-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Topi",
+              "imageUrl": "/content/object-recognition/v1/spoon-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c1"
+        },
+        {
+          "id": "bag",
+          "type": "SELECT_ONE",
+          "instruction": "Cari gambar beg.",
+          "instructionAudioUrl": "/content/object-recognition/v1/bag-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Buku",
+              "imageUrl": "/content/object-recognition/v1/bag-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Beg",
+              "imageUrl": "/content/object-recognition/v1/bag-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Bola",
+              "imageUrl": "/content/object-recognition/v1/bag-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c2"
+        }
+      ],
+      "resources": [
+        {
+          "url": "/content/object-recognition/v1/bag-c1.svg",
+          "sha256": "38b0c71e413ea51089ea78d08d05fe0a863a3e672b412573143d797da2fb9431",
+          "bytes": 458,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/bag-c2.svg",
+          "sha256": "f4e6ec8b5418247ede9416b1f4b94740df3f97178cbdf819207f17de96a9523b",
+          "bytes": 504,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/bag-c3.svg",
+          "sha256": "2fd255069a4f4c4331fbc052cf85c07843bc643d706ac4e79a6e58f8341ec23d",
+          "bytes": 470,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/bag-ms.wav",
+          "sha256": "b82ef14f469c626476484ead18bdd9ac8a4943747f53070279d36675db208724",
+          "bytes": 91842,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/object-recognition/v1/book-c1.svg",
+          "sha256": "f4e6ec8b5418247ede9416b1f4b94740df3f97178cbdf819207f17de96a9523b",
+          "bytes": 504,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/book-c2.svg",
+          "sha256": "4255d34db8b96f8542ffa727a62eab464c3e523a4b168e4fccaf36e1ff1ca071",
+          "bytes": 403,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/book-c3.svg",
+          "sha256": "38b0c71e413ea51089ea78d08d05fe0a863a3e672b412573143d797da2fb9431",
+          "bytes": 458,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/book-ms.wav",
+          "sha256": "2c1cdc709402f8056df17794c7ea6ca1e28218a9dfe9f308caebffca7849a69c",
+          "bytes": 105496,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/object-recognition/v1/cup-c1.svg",
+          "sha256": "4255d34db8b96f8542ffa727a62eab464c3e523a4b168e4fccaf36e1ff1ca071",
+          "bytes": 403,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/cup-c2.svg",
+          "sha256": "e6ecb792963ae317ce66c94ef6dcc420cae80143924c81cf77ba9dd07d95e189",
+          "bytes": 389,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/cup-c3.svg",
+          "sha256": "f4e6ec8b5418247ede9416b1f4b94740df3f97178cbdf819207f17de96a9523b",
+          "bytes": 504,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/cup-ms.wav",
+          "sha256": "1a5820d8cdb9fbe82dac2383e5bdbf69dc3a22f87e2baf70dcc7ba241062979c",
+          "bytes": 128252,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/object-recognition/v1/shoe-c1.svg",
+          "sha256": "3d580659cb5652a17415c808eb7986c4dcb816def8f4190327d823660beff6ac",
+          "bytes": 431,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/shoe-c2.svg",
+          "sha256": "dca9fd16219c3da1d69590c341c64558e595caa903ef7709752ce2a3a745affa",
+          "bytes": 461,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/shoe-c3.svg",
+          "sha256": "2fd255069a4f4c4331fbc052cf85c07843bc643d706ac4e79a6e58f8341ec23d",
+          "bytes": 470,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/shoe-ms.wav",
+          "sha256": "d59c3f98a39508ae113d45ab307c3a27b22efb1274ad6f0b0ce12ad8e39eb54d",
+          "bytes": 151006,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/object-recognition/v1/spoon-c1.svg",
+          "sha256": "e6ecb792963ae317ce66c94ef6dcc420cae80143924c81cf77ba9dd07d95e189",
+          "bytes": 389,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/spoon-c2.svg",
+          "sha256": "dca9fd16219c3da1d69590c341c64558e595caa903ef7709752ce2a3a745affa",
+          "bytes": 461,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/spoon-c3.svg",
+          "sha256": "3d580659cb5652a17415c808eb7986c4dcb816def8f4190327d823660beff6ac",
+          "bytes": 431,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/object-recognition/v1/spoon-ms.wav",
+          "sha256": "34fba2333f98eeea45688e2c736a6462582698803dde728abac26335ce061bc4",
+          "bytes": 154316,
+          "mediaType": "audio/wav"
+        }
+      ],
+      "digest": "17da89c47b12a4384fee975d6d48a0504588880982d50062e953187ae499bf79"
+    },
+    {
+      "id": "quantity-one-five",
+      "version": 1,
+      "title": "Kira satu hingga lima",
+      "type": "SELECT_ONE",
+      "schemaVersion": 1,
+      "locale": "ms",
+      "itemCount": 5,
+      "items": [
+        {
+          "id": "count-1",
+          "type": "SELECT_ONE",
+          "instruction": "Kira titik. Pilih satu.",
+          "instructionAudioUrl": "/content/quantity-one-five/v1/count-1-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "1",
+              "imageUrl": "/content/quantity-one-five/v1/count-1-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "2",
+              "imageUrl": "/content/quantity-one-five/v1/count-1-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "3",
+              "imageUrl": "/content/quantity-one-five/v1/count-1-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c1"
+        },
+        {
+          "id": "count-2",
+          "type": "SELECT_ONE",
+          "instruction": "Kira titik. Pilih dua.",
+          "instructionAudioUrl": "/content/quantity-one-five/v1/count-2-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "2",
+              "imageUrl": "/content/quantity-one-five/v1/count-2-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "3",
+              "imageUrl": "/content/quantity-one-five/v1/count-2-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "4",
+              "imageUrl": "/content/quantity-one-five/v1/count-2-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c1"
+        },
+        {
+          "id": "count-3",
+          "type": "SELECT_ONE",
+          "instruction": "Kira titik. Pilih tiga.",
+          "instructionAudioUrl": "/content/quantity-one-five/v1/count-3-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "3",
+              "imageUrl": "/content/quantity-one-five/v1/count-3-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "4",
+              "imageUrl": "/content/quantity-one-five/v1/count-3-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "5",
+              "imageUrl": "/content/quantity-one-five/v1/count-3-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c1"
+        },
+        {
+          "id": "count-4",
+          "type": "SELECT_ONE",
+          "instruction": "Kira titik. Pilih empat.",
+          "instructionAudioUrl": "/content/quantity-one-five/v1/count-4-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "4",
+              "imageUrl": "/content/quantity-one-five/v1/count-4-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "5",
+              "imageUrl": "/content/quantity-one-five/v1/count-4-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "1",
+              "imageUrl": "/content/quantity-one-five/v1/count-4-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c1"
+        },
+        {
+          "id": "count-5",
+          "type": "SELECT_ONE",
+          "instruction": "Kira titik. Pilih lima.",
+          "instructionAudioUrl": "/content/quantity-one-five/v1/count-5-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "5",
+              "imageUrl": "/content/quantity-one-five/v1/count-5-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "1",
+              "imageUrl": "/content/quantity-one-five/v1/count-5-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "2",
+              "imageUrl": "/content/quantity-one-five/v1/count-5-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c1"
+        }
+      ],
+      "resources": [
+        {
+          "url": "/content/quantity-one-five/v1/count-1-c1.svg",
+          "sha256": "9567e1275f0e019fa54443cbb6d502c3498ec4dec9aec4ec9affd25946c78b23",
+          "bytes": 329,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-1-c2.svg",
+          "sha256": "cd979871872ced92e7b7569424a2df7a5759eefa084144fa3d4cd62db764732e",
+          "bytes": 394,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-1-c3.svg",
+          "sha256": "8ca17f4e075ed2edc8efbb18aab6a65ee6ba28796b3634db81dc90224f9282ba",
+          "bytes": 458,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-1-ms.wav",
+          "sha256": "b4fbff67f020808bff39a61e32184d339541aa604421e706f198e087de1e50c2",
+          "bytes": 160588,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-2-c1.svg",
+          "sha256": "cd979871872ced92e7b7569424a2df7a5759eefa084144fa3d4cd62db764732e",
+          "bytes": 394,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-2-c2.svg",
+          "sha256": "8ca17f4e075ed2edc8efbb18aab6a65ee6ba28796b3634db81dc90224f9282ba",
+          "bytes": 458,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-2-c3.svg",
+          "sha256": "8cfb3ac5b7e01d749784cca872adff50bd7f5e93ba1ba9ab38186496c8a0e083",
+          "bytes": 524,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-2-ms.wav",
+          "sha256": "f4c77ec775274de36f8880c60860c9ed825d259e9aefcaaf2039fde3078e46a3",
+          "bytes": 173762,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-3-c1.svg",
+          "sha256": "8ca17f4e075ed2edc8efbb18aab6a65ee6ba28796b3634db81dc90224f9282ba",
+          "bytes": 458,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-3-c2.svg",
+          "sha256": "8cfb3ac5b7e01d749784cca872adff50bd7f5e93ba1ba9ab38186496c8a0e083",
+          "bytes": 524,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-3-c3.svg",
+          "sha256": "df7faf6cbf348d44d53475a7f0bbd3cdc82f838df9ce0de7519e35e2f36f0693",
+          "bytes": 585,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-3-ms.wav",
+          "sha256": "74b7ed515684e57e3909a6f8fae959cc3d6b13a1dd815670df3ab8fd3cae59f0",
+          "bytes": 178314,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-4-c1.svg",
+          "sha256": "8cfb3ac5b7e01d749784cca872adff50bd7f5e93ba1ba9ab38186496c8a0e083",
+          "bytes": 524,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-4-c2.svg",
+          "sha256": "df7faf6cbf348d44d53475a7f0bbd3cdc82f838df9ce0de7519e35e2f36f0693",
+          "bytes": 585,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-4-c3.svg",
+          "sha256": "9567e1275f0e019fa54443cbb6d502c3498ec4dec9aec4ec9affd25946c78b23",
+          "bytes": 329,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-4-ms.wav",
+          "sha256": "2b9b3d9641346a6211663009df1eade4ec6cca405ef40be9afe63722f7b28925",
+          "bytes": 169210,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-5-c1.svg",
+          "sha256": "df7faf6cbf348d44d53475a7f0bbd3cdc82f838df9ce0de7519e35e2f36f0693",
+          "bytes": 585,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-5-c2.svg",
+          "sha256": "9567e1275f0e019fa54443cbb6d502c3498ec4dec9aec4ec9affd25946c78b23",
+          "bytes": 329,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-5-c3.svg",
+          "sha256": "cd979871872ced92e7b7569424a2df7a5759eefa084144fa3d4cd62db764732e",
+          "bytes": 394,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/quantity-one-five/v1/count-5-ms.wav",
+          "sha256": "69a72cdf2a0bdeeb48059b29258d15211d9ea477a3e79a266721968e93435dc5",
+          "bytes": 169210,
+          "mediaType": "audio/wav"
+        }
+      ],
+      "digest": "788c77234f72d2e2cb41031aa0b6049ba0d80408a5f030bb6bbec0fabb53de51"
+    },
+    {
+      "id": "daily-sequences",
+      "version": 1,
+      "title": "Urutan harian",
+      "type": "ORDER_STEPS",
+      "schemaVersion": 1,
+      "locale": "ms",
+      "itemCount": 3,
+      "items": [
+        {
+          "id": "wash-hands",
+          "type": "ORDER_STEPS",
+          "instruction": "Susun gambar basuh tangan mengikut urutan.",
+          "instructionAudioUrl": "/content/daily-sequences/v1/wash-hands-ms.wav",
+          "cards": [
+            {
+              "id": "c1",
+              "label": "Basahkan tangan",
+              "imageUrl": "/content/daily-sequences/v1/wash-hands-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Guna sabun",
+              "imageUrl": "/content/daily-sequences/v1/wash-hands-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Bilas tangan",
+              "imageUrl": "/content/daily-sequences/v1/wash-hands-c3.svg"
+            }
+          ],
+          "correctOrder": [
+            "c1",
+            "c2",
+            "c3"
+          ]
+        },
+        {
+          "id": "pack-bag",
+          "type": "ORDER_STEPS",
+          "instruction": "Susun gambar simpan buku ikut urutan.",
+          "instructionAudioUrl": "/content/daily-sequences/v1/pack-bag-ms.wav",
+          "cards": [
+            {
+              "id": "c1",
+              "label": "Buka beg",
+              "imageUrl": "/content/daily-sequences/v1/pack-bag-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Masukkan buku ke dalam beg",
+              "imageUrl": "/content/daily-sequences/v1/pack-bag-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Tutup beg",
+              "imageUrl": "/content/daily-sequences/v1/pack-bag-c3.svg"
+            }
+          ],
+          "correctOrder": [
+            "c1",
+            "c2",
+            "c3"
+          ]
+        },
+        {
+          "id": "prepare-snack",
+          "type": "ORDER_STEPS",
+          "instruction": "Susun gambar makan buah ikut urutan.",
+          "instructionAudioUrl": "/content/daily-sequences/v1/prepare-snack-ms.wav",
+          "cards": [
+            {
+              "id": "c1",
+              "label": "Basuh tangan",
+              "imageUrl": "/content/daily-sequences/v1/prepare-snack-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Letak buah di atas pinggan",
+              "imageUrl": "/content/daily-sequences/v1/prepare-snack-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Makan buah",
+              "imageUrl": "/content/daily-sequences/v1/prepare-snack-c3.svg"
+            }
+          ],
+          "correctOrder": [
+            "c1",
+            "c2",
+            "c3"
+          ]
+        }
+      ],
+      "resources": [
+        {
+          "url": "/content/daily-sequences/v1/pack-bag-c1.svg",
+          "sha256": "0185e0b6e7a244c5204be2bc93f0584ed95488c690021159c36130fd3a463f25",
+          "bytes": 507,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/daily-sequences/v1/pack-bag-c2.svg",
+          "sha256": "c9cf356c9a577f5200ed29c811df647a69e61d85fcc91243a856803422b9b716",
+          "bytes": 581,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/daily-sequences/v1/pack-bag-c3.svg",
+          "sha256": "bbd212f90750c934a078cc3d827d2fed6884f8538b249ac1deaa92362b8140ac",
+          "bytes": 511,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/daily-sequences/v1/pack-bag-ms.wav",
+          "sha256": "ffc65370a37de171025320b947e9bd615dd92e40ae04d904dc7b9091eb5975c0",
+          "bytes": 251132,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/daily-sequences/v1/prepare-snack-c1.svg",
+          "sha256": "48b54d9bc6439f36b6abdecb5376d43847f26294cb223edb527d501a0d2e5b7f",
+          "bytes": 664,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/daily-sequences/v1/prepare-snack-c2.svg",
+          "sha256": "03f6c2cde7a3f4e0f36ddc8d2a192a594c1fbcaf86016aedd4639df16d7b2254",
+          "bytes": 651,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/daily-sequences/v1/prepare-snack-c3.svg",
+          "sha256": "f8ad09f82580d3b94b69f2fee0317b8334e680da51fa3a88006752f1d3d93f7f",
+          "bytes": 674,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/daily-sequences/v1/prepare-snack-ms.wav",
+          "sha256": "4ed2cd3b337e038d5abeb7864d1dbee8b7bc6e90e897ad2ca57129abe64c37b2",
+          "bytes": 188494,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/daily-sequences/v1/wash-hands-c1.svg",
+          "sha256": "65e9b64f65bcd266f49eebb5bb500347a8c569f9c288c02b4b8e64c597c8b2f9",
+          "bytes": 796,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/daily-sequences/v1/wash-hands-c2.svg",
+          "sha256": "379516e0fbb86e04334468e1f06de236ff524bc70498ae71c96278419621ea3b",
+          "bytes": 742,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/daily-sequences/v1/wash-hands-c3.svg",
+          "sha256": "24da13df6cf1853ffb18c5d98e64ec0ee277befda5bdd016d6795b9243d394e0",
+          "bytes": 1172,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/daily-sequences/v1/wash-hands-ms.wav",
+          "sha256": "eba4450ae8c9d298bbadbeb28fa927b80788bdb2f2668a2fecb4dfe0ad77d49e",
+          "bytes": 251132,
+          "mediaType": "audio/wav"
+        }
+      ],
+      "digest": "08f9134f734c295302c6d1060711b2e9c11d2fdfe2fd44e105cbb25f7dc3460b"
+    },
+    {
+      "id": "everyday-communication",
+      "version": 1,
+      "title": "Komunikasi harian",
+      "type": "SELECT_ONE",
+      "schemaVersion": 1,
+      "locale": "ms",
+      "itemCount": 4,
+      "items": [
+        {
+          "id": "drink-water",
+          "type": "SELECT_ONE",
+          "instruction": "Pilih gambar minum air.",
+          "instructionAudioUrl": "/content/everyday-communication/v1/drink-water-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Minum air",
+              "imageUrl": "/content/everyday-communication/v1/drink-water-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Baca buku",
+              "imageUrl": "/content/everyday-communication/v1/drink-water-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Pakai topi",
+              "imageUrl": "/content/everyday-communication/v1/drink-water-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c1"
+        },
+        {
+          "id": "go-toilet",
+          "type": "SELECT_ONE",
+          "instruction": "Pilih gambar tandas.",
+          "instructionAudioUrl": "/content/everyday-communication/v1/go-toilet-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Makan makanan",
+              "imageUrl": "/content/everyday-communication/v1/go-toilet-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Pergi ke tandas",
+              "imageUrl": "/content/everyday-communication/v1/go-toilet-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Main bola",
+              "imageUrl": "/content/everyday-communication/v1/go-toilet-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c2"
+        },
+        {
+          "id": "take-break",
+          "type": "SELECT_ONE",
+          "instruction": "Pilih gambar berehat.",
+          "instructionAudioUrl": "/content/everyday-communication/v1/take-break-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Tulis nota",
+              "imageUrl": "/content/everyday-communication/v1/take-break-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Kemas beg",
+              "imageUrl": "/content/everyday-communication/v1/take-break-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Berehat",
+              "imageUrl": "/content/everyday-communication/v1/take-break-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c3"
+        },
+        {
+          "id": "ask-help",
+          "type": "SELECT_ONE",
+          "instruction": "Pilih gambar minta tolong.",
+          "instructionAudioUrl": "/content/everyday-communication/v1/ask-help-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Pakai kasut",
+              "imageUrl": "/content/everyday-communication/v1/ask-help-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Minta tolong",
+              "imageUrl": "/content/everyday-communication/v1/ask-help-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Tutup pintu",
+              "imageUrl": "/content/everyday-communication/v1/ask-help-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c2"
+        }
+      ],
+      "resources": [
+        {
+          "url": "/content/everyday-communication/v1/ask-help-c1.svg",
+          "sha256": "84ad02147b4847fb715aee312d967c60dbfeee4a0a9a666d0e4ea26d1e89f6ba",
+          "bytes": 671,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/ask-help-c2.svg",
+          "sha256": "527fb9c680662be7c098b663ce693cc38f1f3f21b7aeeb5af158197bbdd1b8a2",
+          "bytes": 1180,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/ask-help-c3.svg",
+          "sha256": "28ed65438289e8fd76495beea9baf748e7ee764a0e0ffd12ea4bd7fe71f25cec",
+          "bytes": 629,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/ask-help-ms.wav",
+          "sha256": "b3adb79813e6af7d5cdbe18394d0cbef305bb21f0560ddbbf31e06c0c1f4a42b",
+          "bytes": 114766,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/everyday-communication/v1/drink-water-c1.svg",
+          "sha256": "355da99ba09898c3b799d841cffb7c129b68cc41aeec515732762068876090b6",
+          "bytes": 1111,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/drink-water-c2.svg",
+          "sha256": "0b3f87fabad2caa4a7cecc1fc749a60639dda2d62703ca4a74af49999f314a23",
+          "bytes": 941,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/drink-water-c3.svg",
+          "sha256": "0fa3c9fd11e54f314ce562b9010d5ede15c72a74fc3514694ac8d5cea425da6a",
+          "bytes": 602,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/drink-water-ms.wav",
+          "sha256": "7848a20a5d23a3b9b4516168c761d41ba6af4588fe351a7b310b697f9b0baebf",
+          "bytes": 110670,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/everyday-communication/v1/go-toilet-c1.svg",
+          "sha256": "76016d0c6c8d4706b4dac89f1a37a074528fe3ed97b8299758d0dda4becdd965",
+          "bytes": 832,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/go-toilet-c2.svg",
+          "sha256": "5d01b37a1e88a5dc83271eedb650f365a2051d995e7a9ba14dd280559d7c03f3",
+          "bytes": 931,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/go-toilet-c3.svg",
+          "sha256": "5df06e663aea93e2cacd73f9a244700d2ce2732b7468f418977c6655c252a381",
+          "bytes": 697,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/go-toilet-ms.wav",
+          "sha256": "95f90c3bff7cd845d816fc991c0ded4a72f53e8f933b895be4716b4c5d41998d",
+          "bytes": 164660,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/everyday-communication/v1/take-break-c1.svg",
+          "sha256": "ee48c55bdb7158d8e5ae41e8b59388bb3d76083d7ff8a86cd66cd4eb5250f974",
+          "bytes": 1165,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/take-break-c2.svg",
+          "sha256": "e9e5673ef16a13263e1d451578b71e6a9059056e41c39c7f05eee3ee13579c67",
+          "bytes": 753,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/take-break-c3.svg",
+          "sha256": "afbd7acb46dfe0e575b91a322edebd91fd93f803c9c78a1457b3a0b6220ee624",
+          "bytes": 909,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/everyday-communication/v1/take-break-ms.wav",
+          "sha256": "cccf5f18af02953990757e006739d882db1397429c06bae06118f498e89d9a20",
+          "bytes": 121022,
+          "mediaType": "audio/wav"
+        }
+      ],
+      "digest": "39a55557da794e0f247d4debe8ef170826aaa2b88819e302d951acf1c72ef3f1"
+    },
+    {
+      "id": "social-greetings",
+      "version": 1,
+      "title": "Ucapan sosial",
+      "type": "SELECT_ONE",
+      "schemaVersion": 1,
+      "locale": "ms",
+      "itemCount": 4,
+      "items": [
+        {
+          "id": "say-hello",
+          "type": "SELECT_ONE",
+          "instruction": "Pilih gambar ucap selamat.",
+          "instructionAudioUrl": "/content/social-greetings/v1/say-hello-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Tidur senyap",
+              "imageUrl": "/content/social-greetings/v1/say-hello-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Ucap selamat",
+              "imageUrl": "/content/social-greetings/v1/say-hello-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Basuh tangan",
+              "imageUrl": "/content/social-greetings/v1/say-hello-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c2"
+        },
+        {
+          "id": "say-thank-you",
+          "type": "SELECT_ONE",
+          "instruction": "Pilih gambar ucap terima kasih.",
+          "instructionAudioUrl": "/content/social-greetings/v1/say-thank-you-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Ucap terima kasih",
+              "imageUrl": "/content/social-greetings/v1/say-thank-you-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Sapu lantai",
+              "imageUrl": "/content/social-greetings/v1/say-thank-you-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Minum jus",
+              "imageUrl": "/content/social-greetings/v1/say-thank-you-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c1"
+        },
+        {
+          "id": "wait-in-line",
+          "type": "SELECT_ONE",
+          "instruction": "Pilih gambar beratur dalam barisan.",
+          "instructionAudioUrl": "/content/social-greetings/v1/wait-in-line-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Lukis gambar",
+              "imageUrl": "/content/social-greetings/v1/wait-in-line-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Makan epal",
+              "imageUrl": "/content/social-greetings/v1/wait-in-line-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Beratur dalam barisan",
+              "imageUrl": "/content/social-greetings/v1/wait-in-line-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c3"
+        },
+        {
+          "id": "share-with-friend",
+          "type": "SELECT_ONE",
+          "instruction": "Pilih gambar kongsi dengan kawan.",
+          "instructionAudioUrl": "/content/social-greetings/v1/share-with-friend-ms.wav",
+          "choices": [
+            {
+              "id": "c1",
+              "label": "Berkongsi dengan kawan",
+              "imageUrl": "/content/social-greetings/v1/share-with-friend-c1.svg"
+            },
+            {
+              "id": "c2",
+              "label": "Naik bas",
+              "imageUrl": "/content/social-greetings/v1/share-with-friend-c2.svg"
+            },
+            {
+              "id": "c3",
+              "label": "Siram pokok",
+              "imageUrl": "/content/social-greetings/v1/share-with-friend-c3.svg"
+            }
+          ],
+          "correctChoiceId": "c1"
+        }
+      ],
+      "resources": [
+        {
+          "url": "/content/social-greetings/v1/say-hello-c1.svg",
+          "sha256": "50d288679e15380f83f2ae40196bc46cf94c71b5f7b936a0ee5376077be84943",
+          "bytes": 1192,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/say-hello-c2.svg",
+          "sha256": "81350ba6e8d072a667ce2f652f4f01cd5d7868a83567cfcc275ebfd036842193",
+          "bytes": 1381,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/say-hello-c3.svg",
+          "sha256": "08ea2db2929daafc40966fcc321ceb50d11eb6ed0b7a451ce58829032fe240b3",
+          "bytes": 1432,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/say-hello-ms.wav",
+          "sha256": "44380aedc1579b4d3a56af1006394836c917c5512a7cbf42fe8e77a8139308d6",
+          "bytes": 151006,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/social-greetings/v1/say-thank-you-c1.svg",
+          "sha256": "fc53dc9b3445d57673c14fbcaddeab3024a48048102fb227b77f7e39897772fb",
+          "bytes": 745,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/say-thank-you-c2.svg",
+          "sha256": "6e4fd3380f2ef118279178133dbe424c35c509c8e14283a943561a48f1ac7be9",
+          "bytes": 724,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/say-thank-you-c3.svg",
+          "sha256": "7ad0475d4b80cb5413a992f7e7fae8695dc5df379a5190ff7a3ab2ff7c4f9fcb",
+          "bytes": 971,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/say-thank-you-ms.wav",
+          "sha256": "14d03e86356fe15ac01ab9992dbf29bb30de721c42910736fb19b0a0da19f2a4",
+          "bytes": 169210,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/social-greetings/v1/share-with-friend-c1.svg",
+          "sha256": "1c29597111c1d34f5d37bd941bd2f0d41be6b5e28e61dd6c655413c33071e953",
+          "bytes": 1295,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/share-with-friend-c2.svg",
+          "sha256": "402d6469f106420bb2a16fc64dc5559e59ddc4ad66ab7086fa61aee424a937dd",
+          "bytes": 964,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/share-with-friend-c3.svg",
+          "sha256": "443177ff65cd077b5e777f157ff4112293e95ddc34516f15def6fb251b523fd8",
+          "bytes": 1190,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/share-with-friend-ms.wav",
+          "sha256": "86a9699d067cac1dfce7009ca7601d40a19d8c5574111013fd8da3d2aaf5f373",
+          "bytes": 151630,
+          "mediaType": "audio/wav"
+        },
+        {
+          "url": "/content/social-greetings/v1/wait-in-line-c1.svg",
+          "sha256": "40130f73441feefeea429824eb74de476db927b1893f23411dde1ab14a9ace14",
+          "bytes": 826,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/wait-in-line-c2.svg",
+          "sha256": "d19f9a8c837432a293140e7b4842b4ca0e396de01b9c17fc0916e682fc86f2c4",
+          "bytes": 772,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/wait-in-line-c3.svg",
+          "sha256": "2775acd19c1336a7431fc2f788c410f49b729d3d885c1c62a357fc3894b42af3",
+          "bytes": 1109,
+          "mediaType": "image/svg+xml"
+        },
+        {
+          "url": "/content/social-greetings/v1/wait-in-line-ms.wav",
+          "sha256": "8eb063c7f2b7dd8641fdb1b0bdb81b276f4c48d1f351383bd7f391bdd2dabff4",
+          "bytes": 182864,
+          "mediaType": "audio/wav"
+        }
+      ],
+      "digest": "e3c5487e0df2a3dd81d532d81b9f3e35c359b180005d862a513b27c9d60ffc06"
+    }
+  ]
+}

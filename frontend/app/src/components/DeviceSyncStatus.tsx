@@ -7,7 +7,13 @@ export const queueStates = [
   'invalid',
 ] as const;
 export type QueueCounts = Record<(typeof queueStates)[number], number>;
-export function DeviceSyncStatus({ counts }: { counts: QueueCounts }) {
+export function DeviceSyncStatus({
+  counts,
+  activeSessionCount = 0,
+}: {
+  counts: QueueCounts;
+  activeSessionCount?: number;
+}) {
   const unconfirmed =
     counts.pending + counts.sending + counts.needs_auth + counts.conflict + counts.invalid;
   const attention = counts.needs_auth + counts.conflict + counts.invalid;
@@ -18,10 +24,12 @@ export function DeviceSyncStatus({ counts }: { counts: QueueCounts }) {
           ? `Unconfirmed: ${unconfirmed} · Needs attention: ${attention}`
           : 'Saved work is up to date'}
       </p>
-      <p className="muted">
-        {unconfirmed ? 'Needs attention is part of the unconfirmed total. ' : ''}Only this browser,
-        for this teacher.
-      </p>
+      {activeSessionCount > 0 && (
+        <p className="muted">
+          {activeSessionCount} {activeSessionCount === 1 ? 'open session' : 'open sessions'} on this
+          device
+        </p>
+      )}
     </div>
   );
 }

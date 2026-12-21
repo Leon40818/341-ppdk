@@ -21,7 +21,7 @@ export async function preparationInput(
   plan: DTO['Plan'],
   known?: LocalContext,
 ) {
-  if (student.archived || !plan.revisionId)
+  if (student.archived || !plan.revisionId || !plan.entries.length)
     throw new Error('Save an arrangement for an active student first.');
   const key = 'prepare:' + studentId;
   let input = await readLocal<DTO['PrepareContextRequest']>(key);

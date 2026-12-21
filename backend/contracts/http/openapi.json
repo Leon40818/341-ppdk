@@ -2,8 +2,8 @@
   "openapi": "3.1.1",
   "info": {
     "title": "PPDK Learning – Design Contract",
-    "version": "1.2.0-proposed",
-    "description": "Backend HTTP implementation contract covering 23 operations (21 P0 operations plus R3 context teacher-session/resume and Stage 4 ADR-0001 remediation clarifications); final human acceptance remains separate. See docs/requirements/backend-scope.md and docs/adr/ADR-0001-stage4-remediation-decisions.md."
+    "version": "1.3.0-proposed",
+    "description": "Backend HTTP implementation contract covering 25 operations (21 P0 operations, 2 R3 context teacher-session/resume operations, plus ADR-0002 teacher registration and student session-context history); final human acceptance remains separate. See docs/requirements/backend-scope.md, docs/adr/ADR-0001-stage4-remediation-decisions.md, and docs/adr/ADR-0002-ux-bilingual-registration-progress.md."
   },
   "servers": [
     {
@@ -307,6 +307,138 @@
         "x-wire-example": "wire-examples.json#/cases (select by operationId)"
       }
     },
+    "/auth/register": {
+      "post": {
+        "operationId": "registerTeacher",
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Register teacher account with rotatable system secret and issue teacher session",
+        "description": "Public auth operation requiring anonymous or teacher session cookie and synchronizer CSRF. LEARNER sessions receive 403 ROLE_FORBIDDEN without revocation. Applies IP sliding-window rate limit (429 RATE_LIMITED with Retry-After), verifies registrationKey in constant time against live rotatable system_secret (403 INVALID_REGISTRATION_SECRET), checks normalized username uniqueness (409 USERNAME_TAKEN), hashes password with {bcrypt} cost 12 outside DB write TX, inserts teacher account, rotates session cookie and CSRF to TEACHER mode, and returns 201 SessionView. Refresh GET /auth/csrf before next mutation.",
+        "x-roles": [],
+        "responses": {
+          "201": {
+            "description": "Teacher account created and session upgraded to TEACHER",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionView"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "Private API responses are never cached."
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON, UUID, query or header syntax",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF invalid (CSRF_INVALID), learner role denied (ROLE_FORBIDDEN), or invalid registration secret (INVALID_REGISTRATION_SECRET)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Normalized username already exists (USERNAME_TAKEN)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds transport cap",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Structurally valid JSON with invalid request fields (VALIDATION_FAILED)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (RATE_LIMITED; includes Retry-After header)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal failure; no stack trace or SQL disclosed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or bounded transaction retries exhausted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeacherRegisterRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/logout": {
       "post": {
         "operationId": "logout",
@@ -529,6 +661,45 @@
               "default": false
             },
             "description": "false: active students only; true: all owned including archived. Literal true/false only."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "description": "Case-insensitive substring filter on student alias (trimmed, max 40 characters)."
+          },
+          {
+            "name": "sortBy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "alias",
+                "createdAt",
+                "lastActivityAt"
+              ],
+              "default": "createdAt"
+            },
+            "description": "Primary sort field for owned students."
+          },
+          {
+            "name": "sortDir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "desc"
+            },
+            "description": "Sort direction for owned students (NULLS LAST for lastActivityAt, tie-broken by id DESC)."
           }
         ],
         "x-wire-example": "wire-examples.json#/cases (select by operationId)"
@@ -956,7 +1127,7 @@
           "Curriculum"
         ],
         "summary": "Read versioned activity catalog",
-        "description": "Read versioned activity catalog\nSee per-operation behavior in docs/domain/use-cases.md and OpenSpec capability specs.",
+        "description": "Read active versioned activity catalog (5 canonical packs; RETIRED versions such as asas-komunikasi-ms@1 are excluded from catalog listing while preserved for historical attempts/contexts). Accepts optional ?locale=en|ms (default en) projecting localized title, locale, and digest plus availableLocales.",
         "x-roles": [
           "TEACHER"
         ],
@@ -1029,6 +1200,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Unsupported locale query parameter (VALIDATION_FAILED)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1036,7 +1217,12 @@
             "sessionCookie": []
           }
         ],
-        "x-wire-example": "wire-examples.json#/cases (select by operationId)"
+        "x-wire-example": "wire-examples.json#/cases (select by operationId)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ActivityLocale"
+          }
+        ]
       }
     },
     "/activities/{activityId}/versions/{version}": {
@@ -1046,7 +1232,7 @@
           "Curriculum"
         ],
         "summary": "Read immutable activity for preview",
-        "description": "Preview reads this definition but never writes Attempt or Reward. Definitions contain local answer rules.\nSee per-operation behavior in docs/domain/use-cases.md and OpenSpec capability specs.",
+        "description": "Preview reads immutable canonical or localized ActivityDefinition (?locale=en|ms; defaults to base version locale when omitted) and never writes Attempt or Reward. Definitions contain local answer rules.",
         "x-roles": [
           "TEACHER"
         ],
@@ -1129,6 +1315,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Unsupported locale query parameter (VALIDATION_FAILED)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1142,6 +1338,9 @@
           },
           {
             "$ref": "#/components/parameters/Version"
+          },
+          {
+            "$ref": "#/components/parameters/ActivityLocale"
           }
         ],
         "x-wire-example": "wire-examples.json#/cases (select by operationId)"
@@ -1263,7 +1462,7 @@
           "Curriculum"
         ],
         "summary": "Create immutable plan revision",
-        "description": "Reject archived student with 409 STUDENT_ARCHIVED. Ordered 1-3 distinct activityId/version pairs. Existing ACTIVE context keeps its old revision; only next preparation uses this revision.\nOwner TEACHER; If-Match=0 first creation. 1-3 DISTINCT activityIds even across versions. Every successful non-retry PUT creates next immutable revision; stale retry is 412, reload required.",
+        "description": "Reject archived student with 409 STUDENT_ARCHIVED. Ordered 0-3 distinct activityId/version pairs (an empty list clears the next-session arrangement). Existing ACTIVE context keeps its old revision; only next preparation uses this revision.\nOwner TEACHER; If-Match=0 first creation. 0-3 DISTINCT activityIds even across versions. Every successful non-retry PUT creates next immutable revision; stale retry is 412, reload required.",
         "x-roles": [
           "TEACHER"
         ],
@@ -2512,7 +2711,7 @@
           "Reporting"
         ],
         "summary": "Read confirmed aggregate counts and ratios",
-        "description": "No data -> null rates, not 0 ability. Same filters for numerator/denominator. Adult help and other-device sync remain UNKNOWN.\nOwner TEACHER. Confirmed data only, endedAt occurrence [from,to); receivedAt freshness separate. Ratio-of-sums, null zero denominator, otherDeviceSyncState and adultAssistance UNKNOWN.",
+        "description": "Owner TEACHER. Confirmed data only. Attempt counters (completedCount, finishedWithSkipsCount, endedEarlyCount) remain attempt-unit over attempt.ended_at in [from, to). Planned-session metrics (plannedActivityCount, completedActivityCount, unstartedActivityCount, sessionCompletionRate) scope strictly to CLOSED activated contexts (activated_at IS NOT NULL AND status = CLOSED) filtered by COALESCE(closed_at, activated_at) in [from, to) and frozen plan_entry. When plannedActivityCount > 0, completionRate equals sessionCompletionRate (e.g., 1 completed of 3 planned -> 0.333333); when plannedActivityCount == 0, completionRate falls back to completedCount / totalAttempts (null when 0).",
         "x-roles": [
           "TEACHER"
         ],
@@ -2627,6 +2826,135 @@
           }
         ],
         "x-wire-example": "wire-examples.json#/cases (select by operationId)"
+      }
+    },
+    "/students/{studentId}/contexts": {
+      "get": {
+        "operationId": "listStudentContexts",
+        "tags": [
+          "Reporting"
+        ],
+        "summary": "List activated student learning sessions with planned vs actual activity status",
+        "description": "Owner TEACHER only. Lists activated learning contexts (activated_at IS NOT NULL: ACTIVE and CLOSED) ordered by COALESCE(closed_at, activated_at) DESC, id DESC. Date filters [from, to) apply to COALESCE(closed_at, activated_at); activityId filter restricts to contexts whose frozen plan_entry contains activityId.",
+        "x-roles": [
+          "TEACHER"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated session-by-session planned vs actual activity breakdown",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentContextListResponse"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "Private API responses are never cached."
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON, UUID, query or header syntax",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role denied or CSRF invalid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not owned",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid pagination or filter (VALIDATION_FAILED)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal failure; no stack trace or SQL disclosed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable or bounded transaction retries exhausted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StudentId"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/From"
+          },
+          {
+            "$ref": "#/components/parameters/To"
+          },
+          {
+            "$ref": "#/components/parameters/ActivityFilter"
+          }
+        ]
       }
     },
     "/learning-contexts/{contextId}/teacher-session": {
@@ -2997,6 +3325,14 @@
               "STAR",
               "LEAF"
             ]
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ms"
+            ],
+            "default": "en"
           }
         },
         "required": [
@@ -3004,7 +3340,8 @@
           "soundEnabled",
           "celebrationEnabled",
           "rewardKind"
-        ]
+        ],
+        "description": "Learner support and instructional language settings. Write payloads default omitted language to 'en'; server responses always emit language ('en' or 'ms'). Legacy 4-key CLOSED bundle_json rows remain valid."
       },
       "StudentCreate": {
         "type": "object",
@@ -3092,6 +3429,14 @@
           "version": {
             "type": "integer",
             "minimum": 1
+          },
+          "lastActivityAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Latest submitted attempt endedAt timestamp; omitted or null when the student has no submitted attempts."
           }
         },
         "required": [
@@ -3174,6 +3519,38 @@
           "password"
         ]
       },
+      "TeacherRegisterRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "registrationKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 72
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "registrationKey",
+          "username",
+          "password",
+          "displayName"
+        ]
+      },
       "SessionView": {
         "oneOf": [
           {
@@ -3201,6 +3578,16 @@
                 "type": "string",
                 "format": "uuid"
               },
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "displayName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
               "expiresAt": {
                 "type": "string",
                 "format": "date-time"
@@ -3209,6 +3596,8 @@
             "required": [
               "mode",
               "teacherId",
+              "username",
+              "displayName",
               "expiresAt"
             ]
           },
@@ -3448,6 +3837,19 @@
           "digest": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
+          },
+          "availableLocales": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "en",
+                "ms"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 2,
+            "uniqueItems": true
           }
         },
         "required": [
@@ -3458,7 +3860,8 @@
           "schemaVersion",
           "locale",
           "itemCount",
-          "digest"
+          "digest",
+          "availableLocales"
         ]
       },
       "ActivityDefinition": {
@@ -3575,14 +3978,14 @@
             "items": {
               "$ref": "#/components/schemas/PlanEntry"
             },
-            "minItems": 1,
+            "minItems": 0,
             "maxItems": 3
           }
         },
         "required": [
           "entries"
         ],
-        "description": "Ordered and distinct activityId/version pairs. Server checks referenced versions."
+        "description": "Ordered and distinct activityId/version pairs (0-3; empty array clears the plan). Server checks referenced versions."
       },
       "Plan": {
         "type": "object",
@@ -4234,6 +4637,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "contextId": {
+            "type": "string",
+            "format": "uuid"
+          },
           "activityId": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]{0,63}$"
@@ -4268,6 +4675,7 @@
         },
         "required": [
           "attemptId",
+          "contextId",
           "activityId",
           "activityVersion",
           "state",
@@ -4468,6 +4876,26 @@
           "otherDeviceSyncState": {
             "type": "string",
             "const": "UNKNOWN"
+          },
+          "plannedActivityCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completedActivityCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unstartedActivityCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sessionCompletionRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1
           }
         },
         "required": [
@@ -4486,7 +4914,174 @@
           "responseCoverage",
           "resolutionRate",
           "adultAssistance",
-          "otherDeviceSyncState"
+          "otherDeviceSyncState",
+          "plannedActivityCount",
+          "completedActivityCount",
+          "unstartedActivityCount",
+          "sessionCompletionRate"
+        ],
+        "description": "Aggregate reporting summary. completedCount/finishedWithSkipsCount/endedEarlyCount are attempt-unit counts; plannedActivityCount/completedActivityCount/unstartedActivityCount/sessionCompletionRate scope strictly to CLOSED activated sessions. completionRate equals sessionCompletionRate when plannedActivityCount > 0 and falls back to attempt completion ratio only when plannedActivityCount == 0."
+      },
+      "ContextPlannedActivity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "position": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "activityId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          },
+          "activityVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "finished_with_skips",
+              "ended_early",
+              "unstarted"
+            ]
+          },
+          "attemptId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "occurredAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "position",
+          "activityId",
+          "activityVersion",
+          "title",
+          "status",
+          "attemptId",
+          "occurredAt"
+        ]
+      },
+      "StudentContextItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contextId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "CLOSED"
+            ]
+          },
+          "planRevisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ms"
+            ]
+          },
+          "activatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "plannedActivityCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "completedActivityCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "unstartedActivityCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "activities": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/ContextPlannedActivity"
+            }
+          }
+        },
+        "required": [
+          "contextId",
+          "status",
+          "planRevisionId",
+          "language",
+          "activatedAt",
+          "closedAt",
+          "plannedActivityCount",
+          "completedActivityCount",
+          "unstartedActivityCount",
+          "activities"
+        ]
+      },
+      "StudentContextListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/StudentContextItem"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "pageSize",
+          "total"
         ]
       }
     },
@@ -4599,6 +5194,20 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]{0,63}$"
         }
+      },
+      "ActivityLocale": {
+        "name": "locale",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "en",
+            "ms"
+          ],
+          "default": "en"
+        },
+        "description": "Instructional language ('en' or 'ms'; defaults to 'en' on catalog listing)."
       }
     },
     "securitySchemes": {

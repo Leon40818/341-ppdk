@@ -21,14 +21,19 @@ public final class PlanRepository implements IPlanRepository {
         if (p.version()<1 || p.revisionId()==null || p.revisionNumber()==null || p.revisionCreatedAt()==null) {
             throw new IllegalStateException("Incomplete persisted plan");
         }
-        for (int i=0;i<rows.size();i++) {
-            var row = rows.get(i);
-            if (row.position()==null || row.position()!=i+1 || !row.planId().equals(p.planId())
-                    || !row.revisionId().equals(p.revisionId())) throw new IllegalStateException("Invalid persisted plan entries");
+        java.util.List<ActivityKeyVO> entries;
+        if (rows.size()==1 && p.position()==null && p.activityId()==null && p.activityVersion()==null) {
+            entries = java.util.List.of();
+        } else {
+            for (int i=0;i<rows.size();i++) {
+                var row = rows.get(i);
+                if (row.position()==null || row.position()!=i+1 || !row.planId().equals(p.planId())
+                        || !row.revisionId().equals(p.revisionId())) throw new IllegalStateException("Invalid persisted plan entries");
+            }
+            entries = rows.stream().map(row -> new ActivityKeyVO(row.activityId(), row.activityVersion())).toList();
         }
         UUID id = UUID.fromString(p.planId());
-        var revision = new PlanRevisionEntity(UUID.fromString(p.revisionId()), id, p.revisionNumber(), p.revisionCreatedAt(),
-                rows.stream().map(row -> new ActivityKeyVO(row.activityId(), row.activityVersion())).toList());
+        var revision = new PlanRevisionEntity(UUID.fromString(p.revisionId()), id, p.revisionNumber(), p.revisionCreatedAt(), entries);
         return Optional.of(new LearningPlanAggregate(id, new StudentId(UUID.fromString(p.studentId())), p.version(), revision, p.createdAt(), p.updatedAt()));
     }
     public void appendRevision(LearningPlanAggregate plan, long expectedVersion) {

@@ -16,19 +16,25 @@ export function createHandlers(origin: string) {
       if (scenario === 'network-error' || fault === 'network-error') return HttpResponse.error();
       try {
         if (fault && /^\d{3}$/.test(fault) && c.declaredStatuses.includes(fault)) {
+          let conflictCode = 'CONTEXT_STALE';
+          if (c.operationId === 'putAttempt') conflictCode = 'ATTEMPT_CONFLICT';
+          else if (c.operationId === 'registerTeacher') conflictCode = 'USERNAME_TAKEN';
           const codes: Record<string, string> = {
             '401': 'AUTH_REQUIRED',
             '403': 'ROLE_FORBIDDEN',
             '404': 'RESOURCE_NOT_FOUND',
-            '409': c.operationId === 'putAttempt' ? 'ATTEMPT_CONFLICT' : 'CONTEXT_STALE',
+            '409': conflictCode,
             '412': 'VERSION_MISMATCH',
             '422': 'VALIDATION_FAILED',
+            '429': 'RATE_LIMITED',
             '503': 'SERVICE_UNAVAILABLE',
           };
           throw new MockProblem(
             Number(fault),
             codes[fault],
             'Request not confirmed. Saved work is kept.',
+            undefined,
+            fault === '429' ? 60 : undefined,
           );
         }
         if (/^\d{3}$/.test(scenario) && c.declaredStatuses.includes(scenario)) {
@@ -37,15 +43,18 @@ export function createHandlers(origin: string) {
             401: 'AUTH_REQUIRED',
             403: 'ROLE_FORBIDDEN',
             404: 'RESOURCE_NOT_FOUND',
-            409: 'CONTEXT_STALE',
+            409: c.operationId === 'registerTeacher' ? 'USERNAME_TAKEN' : 'CONTEXT_STALE',
             412: 'VERSION_MISMATCH',
             422: 'VALIDATION_FAILED',
+            429: 'RATE_LIMITED',
             503: 'SERVICE_UNAVAILABLE',
           };
           throw new MockProblem(
             status,
             codes[status],
             'Deterministic Mock error; your input is kept.',
+            undefined,
+            status === 429 ? 60 : undefined,
           );
         }
         const execute = () =>
@@ -58,7 +67,9 @@ export function createHandlers(origin: string) {
         let body = result.body as JsonBodyType;
         if (
           scenario === 'empty' &&
-          ['listActivities', 'listStudents', 'listAttempts'].includes(c.operationId) &&
+          ['listActivities', 'listStudents', 'listAttempts', 'listStudentContexts'].includes(
+            c.operationId,
+          ) &&
           body &&
           typeof body === 'object'
         )
@@ -80,10 +91,17 @@ export function createHandlers(origin: string) {
             code: error.code,
             detail: error.message,
             requestId: crypto.randomUUID(),
+            ...(error.fieldErrors?.length ? { fieldErrors: error.fieldErrors } : {}),
           },
           {
             status: error.status,
-            headers: { 'Content-Type': 'application/problem+json', 'Cache-Control': 'no-store' },
+            headers: {
+              'Content-Type': 'application/problem+json',
+              'Cache-Control': 'no-store',
+              ...(error.status === 429
+                ? { 'Retry-After': String(error.retryAfterSeconds ?? 60) }
+                : {}),
+            },
           },
         );
       }

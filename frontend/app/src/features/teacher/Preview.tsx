@@ -5,28 +5,41 @@ import { api } from '../../api/client';
 import { useQuery } from '../../api/useQuery';
 import type { DTO } from '../../api/types';
 import { Button } from '../../components/Button';
-import { Icon, Notice } from '../../components/ui';
-import { playAudio, stopAudio } from '../../media/audio';
+import { Notice } from '../../components/ui';
+import { playAudio, primeAudioGesture, stopAudio } from '../../media/audio';
 import { registerContentResources } from '../../media/content-cache';
 import { isTerminal, replayItem } from '../learning/evidence';
-import { LearningStage, LearningSupports } from '../learning/LearningStage';
+import { learnerCopy, resolveLearnerLocale } from '../learning/learner-copy';
+import {
+  LearningStage,
+  LearningSupports,
+  resolveEffectiveHelpStep,
+} from '../learning/LearningStage';
+import { SpeakerWaveSvg, useAudioPlaying, useMutedAnnouncement } from '../learning/useSound';
+import { localeBadge, localeLabel } from '../shared/ActivityPresentation';
 export function Preview({
   activityId,
   version,
+  initialLocale,
   returnTo,
 }: {
   activityId: string;
   version: number;
+  initialLocale?: 'en' | 'ms';
   returnTo?: string;
 }) {
-  const result = useQuery(`preview:${activityId}:${version}`, () =>
-    api.activity(activityId, version),
+  const [previewLocale, setPreviewLocale] = useState<'en' | 'ms' | undefined>(initialLocale);
+  const result = useQuery(`preview:${activityId}:${version}:${previewLocale ?? 'default'}`, () =>
+    api.activity(activityId, version, previewLocale),
   );
   const [index, setIndex] = useState(0);
   const [events, setEvents] = useState<DTO['EvidenceEvent'][]>([]);
   const [order, setOrder] = useState<string[]>([]);
   const [selected, setSelected] = useState<string>();
+  const [helpStep, setHelpStep] = useState<0 | 1 | 2>(0);
   const [sound, setSound] = useState(false);
+  const [mutedCueSeq, setMutedCueSeq] = useState(0);
+  const isPlaying = useAudioPlaying();
   const [error, setError] = useState('');
   const [paused, setPaused] = useState(false);
   const [finished, setFinished] = useState(false);
@@ -64,12 +77,22 @@ export function Preview({
       document.querySelector<HTMLElement>('button[data-example-done]')?.focus();
     }
   }, [terminal, outcome?.demonstrated, paused, finished]);
+  const copy = learnerCopy(resolveLearnerLocale(activity?.locale));
+  const announcedMuted = useMutedAnnouncement(sound, mutedCueSeq, copy.sound.mutedNotice);
   const answerCount = events.filter((e) => e.kind === 'ANSWER').length;
-  let feedback = answerCount > 0 ? 'Try again' : '';
+  let feedback = answerCount > 0 ? copy.attempt.tryAgain : '';
   if (terminal) {
     if (outcome?.outcome === 'skipped') feedback = 'Question skipped';
-    else if (outcome?.demonstrated) feedback = 'Help showed the order';
-    else feedback = "That's right";
+    else if (outcome?.demonstrated) feedback = copy.attempt.helpShowedOrder;
+    else feedback = copy.stage.correct;
+  }
+  function switchLocale(nextLocale: 'en' | 'ms') {
+    if (activityId === 'asas-komunikasi-ms' && nextLocale === 'en') return;
+    setPreviewLocale(nextLocale);
+    const params = new URLSearchParams(location.search);
+    params.set('locale', nextLocale);
+    history.replaceState(history.state, '', location.pathname + '?' + params.toString());
+    reset(index);
   }
   function add(
     event: Omit<DTO['SupportEvent'], 'seq'> | { kind: 'ANSWER'; answer: DTO['Answer'] },
@@ -88,15 +111,45 @@ export function Preview({
     setEvents([]);
     setOrder([]);
     setSelected(undefined);
+    setHelpStep(0);
+    setMutedCueSeq(0);
     setPaused(false);
     setError('');
     setFinished(false);
   }
-  async function replay(allowEnable = false) {
+  function handlePreviewHelp() {
+    if (!item || !outcome || terminal || paused) return;
+    const currentStep = resolveEffectiveHelpStep(
+      item,
+      outcome.hinted,
+      outcome.demonstrated,
+      helpStep,
+    );
+    if (item.type === 'SELECT_ONE') {
+      if (currentStep === 0) {
+        add({ kind: 'HINT_REVEALED' });
+        setHelpStep(1);
+        if (sound && !replaying.current) {
+          void playAudio(item.instructionAudioUrl).catch(() => undefined);
+        }
+      } else if (currentStep === 1) {
+        setHelpStep(2);
+      }
+      return;
+    }
+    if (currentStep === 0) {
+      setHelpStep(1);
+      if (sound) void replay();
+    } else if (currentStep === 1) {
+      add({ kind: 'DEMO_REVEALED' });
+      setHelpStep(2);
+    }
+  }
+  async function replay() {
     if (!item || replaying.current || terminal || paused) return;
     if (!sound) {
-      if (!allowEnable) return;
-      setSound(true);
+      setMutedCueSeq((current) => current + 1);
+      return;
     }
     const startedIndex = index;
     replaying.current = true;
@@ -120,12 +173,32 @@ export function Preview({
   return (
     <PageFrame className={`learner-main ${item?.type === 'ORDER_STEPS' ? 'ordering-attempt' : ''}`}>
       <div className="preview-toolbar" role="toolbar" aria-label="Teacher preview controls">
-        <div>
-          <strong>Teacher preview</strong>
-          <p className="muted">No learner records or rewards saved</p>
-        </div>
+        <span className="preview-label">Teacher preview</span>
         {activity && (
           <div className="actions preview-navigation">
+            {activityId !== 'asas-komunikasi-ms' && (
+              <div className="locale-filter" role="group" aria-label="Preview language">
+                {(
+                  [
+                    ['en', 'EN'],
+                    ['ms', 'BM'],
+                  ] as const
+                ).map(([value, label]) => {
+                  const current = activity.locale === 'ms' ? 'ms' : 'en';
+                  return (
+                    <Button
+                      key={value}
+                      variant="quiet"
+                      aria-label={`Preview in ${value === 'ms' ? 'Bahasa Melayu (BM)' : 'English (EN)'}`}
+                      aria-pressed={current === value}
+                      onClick={() => switchLocale(value)}
+                    >
+                      {label}
+                    </Button>
+                  );
+                })}
+              </div>
+            )}
             <Button
               variant="quiet"
               aria-label="Previous question"
@@ -134,16 +207,18 @@ export function Preview({
             >
               Previous
             </Button>
-            <label>
-              Preview question
-              <select value={index} onChange={(e) => reset(Number(e.target.value))}>
-                {activity.items.map((entry, i) => (
-                  <option key={entry.id} value={i}>
-                    {i + 1} of {activity.itemCount}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <select
+              className="preview-question-select"
+              aria-label="Preview question"
+              value={index}
+              onChange={(e) => reset(Number(e.target.value))}
+            >
+              {activity.items.map((entry, i) => (
+                <option key={entry.id} value={i}>
+                  Question {i + 1} of {activity.itemCount}
+                </option>
+              ))}
+            </select>
             <Button
               variant="secondary"
               aria-label="Next question"
@@ -153,10 +228,10 @@ export function Preview({
               Next
             </Button>
             <Button variant="quiet" aria-label="Reset this question" onClick={() => reset(index)}>
-              Reset question
+              Reset
             </Button>
-            <Button variant="quiet" onClick={() => reset()}>
-              Restart preview
+            <Button variant="quiet" aria-label="Restart preview" onClick={() => reset()}>
+              Restart
             </Button>
           </div>
         )}
@@ -188,22 +263,64 @@ export function Preview({
         <>
           <div className="learner-top">
             <div>
-              <p className="learner-activity-title">{activity.title}</p>
+              <div className="activity-row-heading">
+                <p className="learner-activity-title" lang={copy.lang}>
+                  {activity.title}
+                </p>
+                <span
+                  className="badge locale-badge"
+                  aria-label={`Language: ${localeLabel(activity.locale)}`}
+                >
+                  {localeBadge(activity.locale)}
+                </span>
+              </div>
               <p className="muted">
-                Question {index + 1} of {activity.itemCount} · Version {activity.version}
+                Question {index + 1} of {activity.itemCount} · {localeLabel(activity.locale)}
               </p>
+            </div>
+            <div className="learning-sound">
+              <label className="sound-toggle sound-toggle--icon-only">
+                <SpeakerWaveSvg
+                  active={sound}
+                  playing={sound && isPlaying}
+                  mutedCueSeq={mutedCueSeq}
+                  size={26}
+                />
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Enable preview sound"
+                  checked={sound}
+                  onChange={(e) => {
+                    setMutedCueSeq(0);
+                    setSound(e.target.checked);
+                    if (e.target.checked) primeAudioGesture();
+                    else stopAudio();
+                  }}
+                />
+                <span className="sr-only">Sound: {sound ? 'On' : 'Off'}</span>
+              </label>
+              <span
+                className="sr-only"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                lang={copy.lang}
+                data-muted-cue-seq={!sound && mutedCueSeq > 0 ? mutedCueSeq : undefined}
+              >
+                {announcedMuted}
+              </span>
             </div>
           </div>
           {paused ? (
             <div className="centered-task">
               <h1 tabIndex={-1}>Preview paused</h1>
-              <p>Preview only. No records saved.</p>
               <Button learner onClick={() => setPaused(false)}>
                 Continue preview
               </Button>
             </div>
           ) : (
-            <div lang={activity.locale === 'ms' ? 'ms' : undefined}>
+            <div lang={copy.lang}>
               <LearningStage
                 item={item}
                 itemIndex={index}
@@ -213,9 +330,21 @@ export function Preview({
                 order={order}
                 hinted={outcome!.hinted}
                 demonstrated={outcome!.demonstrated}
+                helpStep={resolveEffectiveHelpStep(
+                  item,
+                  outcome!.hinted,
+                  outcome!.demonstrated,
+                  helpStep,
+                )}
                 terminal={terminal}
                 feedback={feedback}
                 feedbackSeq={answerCount}
+                copy={copy.stage}
+                sound={sound}
+                isPlaying={sound && isPlaying}
+                replayLabel={copy.supports.replay}
+                onReplay={() => void replay()}
+                onMutedReplay={() => setMutedCueSeq((current) => current + 1)}
                 onChoose={(id) => {
                   if (item.type === 'SELECT_ONE') {
                     setSelected(id);
@@ -244,50 +373,29 @@ export function Preview({
                   </Button>
                 </div>
               )}
-              <div className="learning-skip">
-                <Button
-                  learner
-                  variant="quiet"
-                  disabled={terminal}
-                  onClick={() => {
-                    add({ kind: 'SKIP' });
-                    if (index + 1 < activity.itemCount) reset(index + 1);
-                    else setFinished(true);
-                  }}
-                >
-                  <Icon name="skip" /> Skip this question
-                </Button>
-              </div>
               <LearningSupports
-                sound={sound}
-                helpUsed={outcome!.hinted || outcome!.demonstrated}
+                helpStep={resolveEffectiveHelpStep(
+                  item,
+                  outcome!.hinted,
+                  outcome!.demonstrated,
+                  helpStep,
+                )}
                 disabled={terminal}
                 breakDisabled={false}
-                onReplay={() => void replay(false)}
-                onEnableAndReplay={() => void replay(true)}
-                onHelp={() =>
-                  add({ kind: item.type === 'SELECT_ONE' ? 'HINT_REVEALED' : 'DEMO_REVEALED' })
-                }
+                skipDisabled={terminal}
+                skipLabel={copy.attempt.skipQuestion}
+                copy={copy.supports}
+                onHelp={handlePreviewHelp}
                 onBreak={() => {
                   stopAudio();
                   setPaused(true);
                 }}
+                onSkip={() => {
+                  add({ kind: 'SKIP' });
+                  if (index + 1 < activity.itemCount) reset(index + 1);
+                  else setFinished(true);
+                }}
               />
-              <div className="learner-bottom-sound">
-                <label className="sound-toggle">
-                  <Icon name={sound ? 'sound' : 'sound-off'} size={28} />
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    checked={sound}
-                    onChange={(e) => {
-                      setSound(e.target.checked);
-                      if (!e.target.checked) stopAudio();
-                    }}
-                  />
-                  Sound: {sound ? 'On' : 'Off'}
-                </label>
-              </div>
             </div>
           )}
           {error && (
@@ -300,7 +408,7 @@ export function Preview({
       {finished && (
         <div className="centered-task">
           <h1>Preview finished</h1>
-          <p>Nothing was saved. No records or rewards were created.</p>
+          <p>You have reached the end of this activity preview.</p>
           <Button onClick={() => reset()}>Restart preview</Button>
         </div>
       )}

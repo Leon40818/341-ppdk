@@ -1,28 +1,60 @@
 dialog {
+  margin: auto;
   color: var(--text);
-  background: var(--raised);
+  background: var(--surface-raised);
   border: 1px solid var(--border);
-  border-radius: 24px;
-  box-shadow: 0 12px 40px rgb(68 47 40 / 18%);
+  border-radius: var(--dialog-radius);
+  box-shadow: var(--elevation-modal);
   padding: var(--space-24);
-  width: min(560px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
+  width: min(560px, calc(100% - 32px));
+  max-height: min(88dvh, calc(100dvh - 32px));
   overflow-y: auto;
+}
+dialog.dialog-wide {
+  width: min(640px, calc(100% - 32px));
 }
 dialog:modal {
   overscroll-behavior: contain;
 }
 dialog::backdrop {
-  background: rgb(40 24 18 / 40%);
+  background-color: rgb(40 24 18 / 42%);
   overflow: hidden;
   overscroll-behavior: contain;
 }
-dialog.drawer {
-  margin: 0 0 0 auto;
-  border-radius: 24px 0 0 24px;
-  width: min(560px, 100vw);
-  height: 100dvh;
-  max-height: 100dvh;
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] {
+    opacity: 1;
+    transform: scale(1);
+    transform-origin: center;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+    transition-behavior: allow-discrete;
+    @starting-style {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  dialog[open]::backdrop {
+    background-color: rgb(40 24 18 / 42%);
+    opacity: 1;
+    transition-property: opacity, display, overlay;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+    transition-behavior: allow-discrete;
+    @starting-style {
+      opacity: 0;
+    }
+  }
+}
+@media (max-width: 639px) {
+  dialog,
+  dialog.dialog-wide {
+    width: calc(100% - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 20px;
+    border-radius: 20px;
+  }
 }
 .dialog-heading {
   display: flex;
@@ -46,11 +78,15 @@ dialog.drawer {
 .popover-host summary::-webkit-details-marker {
   display: none;
 }
+details.popover-host:not([open]) > .popover-content {
+  display: none;
+}
 .popover-content {
   position: absolute;
   top: calc(100% + 12px);
   right: 0;
-  width: min(400px, calc(100vw - 32px));
+  width: min(400px, calc(100dvw - 32px));
+  max-width: calc(100dvw - 32px);
   padding: var(--space-24);
   background: var(--surface-raised);
   border: 1px solid var(--control-border);
@@ -60,8 +96,21 @@ dialog.drawer {
   max-height: calc(100dvh - 32px);
   overflow: auto;
 }
-.popover-content > .button {
+.popover-content .stack > .actions {
+  margin-top: 0;
+}
+.popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
   margin-top: var(--space-16);
+}
+.popover-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 @media (max-width: 639px) {
   .popover-host {
@@ -78,7 +127,7 @@ dialog.drawer {
 .floating-editor {
   position: fixed;
   margin: 0;
-  width: min(480px, calc(100vw - 32px));
+  width: min(480px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
   overflow: auto;
   color: var(--text);

@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 export default defineConfig(({ command }) => {
   const runtime = process.env.PPDK_RUNTIME_MODE ?? 'mock';
-  const realm = process.env.PPDK_PROVIDER_REALM ?? (runtime === 'mock' ? 'default' : '');
+  const realm = runtime === 'mock' ? 'default' : (process.env.PPDK_PROVIDER_REALM ?? '');
   const liveBuild = command === 'build' && runtime === 'local-live';
   return {
     define: {

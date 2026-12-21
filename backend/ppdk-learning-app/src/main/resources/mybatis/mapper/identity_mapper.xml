@@ -2,11 +2,22 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="edu.usm.ppdk.infrastructure.dao.IIdentityDao">
     <select id="findTeacher" resultType="edu.usm.ppdk.infrastructure.dao.po.TeacherAccountPO">
-        SELECT id::text AS id, username, password_hash, enabled FROM teacher WHERE username = #{username}
+        SELECT id::text AS id, username, display_name, password_hash, enabled FROM teacher WHERE username = #{username}
+    </select>
+    <select id="findTeacherById" resultType="edu.usm.ppdk.infrastructure.dao.po.TeacherAccountPO">
+        SELECT id::text AS id, username, display_name, password_hash, enabled FROM teacher WHERE id = CAST(#{id} AS uuid)
     </select>
     <insert id="insertTeacher">
-        INSERT INTO teacher (id, username, password_hash, enabled, created_at)
-        VALUES (CAST(#{account.id} AS uuid), #{account.username}, #{account.passwordHash}, #{account.enabled}, #{createdAt})
+        INSERT INTO teacher (id, username, display_name, password_hash, enabled, created_at)
+        VALUES (CAST(#{account.id} AS uuid), #{account.username}, #{account.displayName}, #{account.passwordHash}, #{account.enabled}, #{createdAt})
+    </insert>
+    <select id="findSystemSecret" resultType="string">
+        SELECT secret_hash FROM system_secret WHERE name = #{name}
+    </select>
+    <insert id="insertSystemSecretIfAbsent">
+        INSERT INTO system_secret (name, secret_hash, updated_at)
+        VALUES (#{name}, #{secretHash}, #{updatedAt})
+        ON CONFLICT (name) DO NOTHING
     </insert>
     <sql id="sessionColumns">id::text AS id, credential_hash, mode, teacher_id::text AS teacher_id,
         context_id::text AS context_id, csrf_secret, created_at, last_seen_at, expires_at, revoked_at</sql>

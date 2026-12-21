@@ -51,6 +51,8 @@ class ContextTeacherCaseTest {
         when(contexts.reference(id)).thenReturn(Optional.of(new ContextReferenceVO(id, owner, student)));
         when(contexts.load(id, true)).thenReturn(context); when(context.id()).thenReturn(id);
         when(authentication.authenticate(new UsernameVO("owner"), "unit-password")).thenReturn(owner);
+        when(authentication.findTeacher(owner)).thenReturn(Optional.of(
+                new edu.usm.ppdk.domain.identity.model.entity.TeacherAccountEntity(owner, new UsernameVO("owner"), "Owner Display", "hash", true)));
         learner = teacherCredential(owner); sessions.downgradeToLearner(current(learner), id);
     }
     @Test void wrongTeacherAndInvalidPasswordKeepLearnerAndAllOtherSessions() {
@@ -69,6 +71,7 @@ class ContextTeacherCaseTest {
         var managementBefore = current(management); var otherBefore = current(otherLearner); var learnerBefore = current(learner);
         var help = help("owner", "unit-password");
         assertEquals("TEACHER", help.session().mode()); assertEquals(owner.value(), help.session().teacherId());
+        assertEquals("owner", help.session().username()); assertEquals("Owner Display", help.session().displayName());
         assertFalse(current(learner).currentAt(now)); assertNotEquals(learner, help.credential());
         assertNotEquals(learnerBefore.csrfSecret(), current(help.credential()).csrfSecret());
         var resumed = cases.resume(caller(help.credential()), id.value());
@@ -96,7 +99,7 @@ class ContextTeacherCaseTest {
     }
     @Test void genericLoginCannotRevokeLearnerOrBypassOwnerCheck() {
         var identityCase = new IdentityCaseImpl(new CaseTransactions(manager), credentials,
-                sessions, authentication, mock(ITeacherSeedService.class), limiter, clock);
+                sessions, authentication, mock(ITeacherRegistrationService.class), mock(ITeacherSeedService.class), limiter, clock);
         var before = new HashMap<>(repository.rows);
         assertCode("ROLE_FORBIDDEN", () -> identityCase.login(caller(learner), new LoginRequestDTO("owner", "unit-password"), "unit-source"));
         assertEquals(before, repository.rows); verifyNoInteractions(authentication);

@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="edu.usm.ppdk.infrastructure.dao.IProgressDao">
     <sql id="filtered">
-        SELECT a.id,a.student_id,a.activity_id,a.activity_version,a.state,a.ended_at,a.received_at,a.active_ms,a.counts_json FROM attempt a
+        SELECT a.id,a.context_id,a.student_id,a.activity_id,a.activity_version,a.state,a.ended_at,a.received_at,a.active_ms,a.counts_json FROM attempt a
         WHERE a.student_id=CAST(#{student} AS uuid)
           AND EXISTS(SELECT 1 FROM student_profile s WHERE s.id=a.student_id AND s.owner_teacher_id=CAST(#{owner} AS uuid))
           <if test="from != null">AND a.ended_at &gt;= #{from}</if>
@@ -10,22 +10,53 @@
           <if test="activity != null">AND a.activity_id=#{activity}</if>
     </sql>
     <select id="summary" resultType="edu.usm.ppdk.infrastructure.dao.po.ProgressSummaryPO">
-        SELECT jsonb_build_object(
-            'plannedItems',COALESCE(sum((a.counts_json-&gt;&gt;'plannedItems')::bigint),0),
-            'firstSubmitted',COALESCE(sum((a.counts_json-&gt;&gt;'firstSubmitted')::bigint),0),
-            'firstCorrectUnassisted',COALESCE(sum((a.counts_json-&gt;&gt;'firstCorrectUnassisted')::bigint),0),
-            'resolvedItems',COALESCE(sum((a.counts_json-&gt;&gt;'resolvedItems')::bigint),0),
-            'hintedItems',COALESCE(sum((a.counts_json-&gt;&gt;'hintedItems')::bigint),0),
-            'demonstratedItems',COALESCE(sum((a.counts_json-&gt;&gt;'demonstratedItems')::bigint),0),
-            'skippedItems',COALESCE(sum((a.counts_json-&gt;&gt;'skippedItems')::bigint),0),
-            'unattemptedItems',COALESCE(sum((a.counts_json-&gt;&gt;'unattemptedItems')::bigint),0),
-            'unfinishedItems',COALESCE(sum((a.counts_json-&gt;&gt;'unfinishedItems')::bigint),0),
-            'replayCount',COALESCE(sum((a.counts_json-&gt;&gt;'replayCount')::bigint),0))::text AS counts_json,
-            count(*) FILTER(WHERE a.state='completed') AS completed_count,
-            count(*) FILTER(WHERE a.state='finished_with_skips') AS finished_with_skips_count,
-            count(*) FILTER(WHERE a.state='ended_early') AS ended_early_count,
-            count(r.attempt_id) AS reward_count,max(a.received_at) AS latest_received_at
-        FROM (<include refid="filtered"/>) a LEFT JOIN reward_grant r ON r.attempt_id=a.id
+        WITH filtered_attempts AS (
+            <include refid="filtered"/>
+        ),
+        attempt_agg AS (
+            SELECT jsonb_build_object(
+                'plannedItems',COALESCE(sum((a.counts_json-&gt;&gt;'plannedItems')::bigint),0),
+                'firstSubmitted',COALESCE(sum((a.counts_json-&gt;&gt;'firstSubmitted')::bigint),0),
+                'firstCorrectUnassisted',COALESCE(sum((a.counts_json-&gt;&gt;'firstCorrectUnassisted')::bigint),0),
+                'resolvedItems',COALESCE(sum((a.counts_json-&gt;&gt;'resolvedItems')::bigint),0),
+                'hintedItems',COALESCE(sum((a.counts_json-&gt;&gt;'hintedItems')::bigint),0),
+                'demonstratedItems',COALESCE(sum((a.counts_json-&gt;&gt;'demonstratedItems')::bigint),0),
+                'skippedItems',COALESCE(sum((a.counts_json-&gt;&gt;'skippedItems')::bigint),0),
+                'unattemptedItems',COALESCE(sum((a.counts_json-&gt;&gt;'unattemptedItems')::bigint),0),
+                'unfinishedItems',COALESCE(sum((a.counts_json-&gt;&gt;'unfinishedItems')::bigint),0),
+                'replayCount',COALESCE(sum((a.counts_json-&gt;&gt;'replayCount')::bigint),0))::text AS counts_json,
+                count(*) FILTER(WHERE a.state='completed') AS completed_count,
+                count(*) FILTER(WHERE a.state='finished_with_skips') AS finished_with_skips_count,
+                count(*) FILTER(WHERE a.state='ended_early') AS ended_early_count,
+                count(r.attempt_id) AS reward_count,
+                max(a.received_at) AS latest_received_at
+            FROM filtered_attempts a LEFT JOIN reward_grant r ON r.attempt_id=a.id
+        ),
+        closed_slots AS (
+            SELECT c.id AS context_id, pe.activity_id, pe.activity_version,
+                EXISTS(SELECT 1 FROM attempt a WHERE a.context_id=c.id AND a.activity_id=pe.activity_id AND a.activity_version=pe.activity_version AND a.state='completed') AS is_completed,
+                NOT EXISTS(SELECT 1 FROM attempt a WHERE a.context_id=c.id AND a.activity_id=pe.activity_id AND a.activity_version=pe.activity_version) AS is_unstarted
+            FROM learning_context c
+            JOIN plan_entry pe ON pe.plan_revision_id=c.plan_revision_id
+            WHERE c.student_id=CAST(#{student} AS uuid)
+              AND c.owner_teacher_id=CAST(#{owner} AS uuid)
+              AND EXISTS(SELECT 1 FROM student_profile s WHERE s.id=c.student_id AND s.owner_teacher_id=CAST(#{owner} AS uuid))
+              AND c.activated_at IS NOT NULL
+              AND c.status='CLOSED'
+              <if test="from != null">AND COALESCE(c.closed_at, c.activated_at) &gt;= #{from}</if>
+              <if test="to != null">AND COALESCE(c.closed_at, c.activated_at) &lt; #{to}</if>
+              <if test="activity != null">AND pe.activity_id=#{activity}</if>
+        ),
+        session_agg AS (
+            SELECT count(*) AS planned_activity_count,
+                count(*) FILTER(WHERE is_completed) AS completed_activity_count,
+                count(*) FILTER(WHERE is_unstarted) AS unstarted_activity_count
+            FROM closed_slots
+        )
+        SELECT aa.counts_json, aa.completed_count, aa.finished_with_skips_count, aa.ended_early_count,
+            aa.reward_count, aa.latest_received_at,
+            sa.planned_activity_count, sa.completed_activity_count, sa.unstarted_activity_count
+        FROM attempt_agg aa CROSS JOIN session_agg sa
     </select>
     <select id="list" resultType="edu.usm.ppdk.infrastructure.dao.po.ProgressPagePO">
         SELECT (SELECT count(*) FROM attempt a
@@ -34,8 +65,86 @@
                   <if test="from != null">AND a.ended_at &gt;= #{from}</if>
                   <if test="to != null">AND a.ended_at &lt; #{to}</if>
                   <if test="activity != null">AND a.activity_id=#{activity}</if>) AS total,
-            COALESCE((SELECT jsonb_agg(jsonb_build_object('attemptId',p.id,'activityId',p.activity_id,'activityVersion',p.activity_version,
+            COALESCE((SELECT jsonb_agg(jsonb_build_object('attemptId',p.id,'contextId',p.context_id,'activityId',p.activity_id,'activityVersion',p.activity_version,
                 'state',p.state,'occurredAt',p.ended_at,'receivedAt',p.received_at,'activeMs',p.active_ms,'counts',p.counts_json))
                 FROM (<include refid="filtered"/> ORDER BY a.ended_at DESC, a.id DESC LIMIT #{limit} OFFSET #{offset}) p),'[]'::jsonb)::text AS items_json
+    </select>
+    <select id="listContexts" resultType="edu.usm.ppdk.infrastructure.dao.po.ProgressPagePO">
+        WITH matching AS (
+            SELECT c.id, c.status, c.plan_revision_id, c.activated_at, c.closed_at, c.bundle_json
+            FROM learning_context c
+            WHERE c.student_id=CAST(#{student} AS uuid)
+              AND c.owner_teacher_id=CAST(#{owner} AS uuid)
+              AND EXISTS(SELECT 1 FROM student_profile s WHERE s.id=c.student_id AND s.owner_teacher_id=CAST(#{owner} AS uuid))
+              AND c.activated_at IS NOT NULL
+              <if test="from != null">AND COALESCE(c.closed_at, c.activated_at) &gt;= #{from}</if>
+              <if test="to != null">AND COALESCE(c.closed_at, c.activated_at) &lt; #{to}</if>
+              <if test="activity != null">
+                  AND EXISTS(SELECT 1 FROM plan_entry pe WHERE pe.plan_revision_id=c.plan_revision_id AND pe.activity_id=#{activity})
+              </if>
+        ),
+        paged AS (
+            SELECT id, status, plan_revision_id, activated_at, closed_at, bundle_json
+            FROM matching
+            ORDER BY COALESCE(closed_at, activated_at) DESC, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+        ),
+        slot_rows AS (
+            SELECT p.id AS context_id,
+                   pe.position,
+                   pe.activity_id,
+                   pe.activity_version,
+                   COALESCE(
+                       (SELECT act-&gt;&gt;'title'
+                        FROM jsonb_array_elements(p.bundle_json-&gt;'activities') AS act
+                        WHERE act-&gt;&gt;'id'=pe.activity_id AND (act-&gt;&gt;'version')::integer=pe.activity_version
+                        LIMIT 1),
+                       av.title
+                   ) AS title,
+                   COALESCE(best.state, 'unstarted') AS slot_status,
+                   best.id AS attempt_id,
+                   best.ended_at AS occurred_at
+            FROM paged p
+            JOIN plan_entry pe ON pe.plan_revision_id=p.plan_revision_id
+            JOIN activity_version av ON av.activity_id=pe.activity_id AND av.version=pe.activity_version
+            LEFT JOIN LATERAL (
+                SELECT a.id, a.state, a.ended_at
+                FROM attempt a
+                WHERE a.context_id=p.id AND a.activity_id=pe.activity_id AND a.activity_version=pe.activity_version
+                ORDER BY CASE a.state WHEN 'completed' THEN 1 WHEN 'finished_with_skips' THEN 2 ELSE 3 END,
+                         a.ended_at DESC, a.id DESC
+                LIMIT 1
+            ) best ON true
+        ),
+        context_items AS (
+            SELECT p.id, p.activated_at, p.closed_at,
+                   jsonb_build_object(
+                       'contextId', p.id,
+                       'status', p.status,
+                       'planRevisionId', p.plan_revision_id,
+                       'language', COALESCE(NULLIF(p.bundle_json-&gt;'settings'-&gt;&gt;'language', ''), 'en'),
+                       'activatedAt', p.activated_at,
+                       'closedAt', p.closed_at,
+                       'plannedActivityCount', count(sr.position),
+                       'completedActivityCount', count(*) FILTER(WHERE sr.slot_status='completed'),
+                       'unstartedActivityCount', count(*) FILTER(WHERE sr.slot_status='unstarted'),
+                       'activities', jsonb_agg(
+                           jsonb_build_object(
+                               'position', sr.position,
+                               'activityId', sr.activity_id,
+                               'activityVersion', sr.activity_version,
+                               'title', sr.title,
+                               'status', sr.slot_status,
+                               'attemptId', sr.attempt_id,
+                               'occurredAt', sr.occurred_at
+                           ) ORDER BY sr.position ASC
+                       )
+                   ) AS item_json
+            FROM paged p
+            JOIN slot_rows sr ON sr.context_id=p.id
+            GROUP BY p.id, p.status, p.plan_revision_id, p.activated_at, p.closed_at, p.bundle_json
+        )
+        SELECT (SELECT count(*) FROM matching) AS total,
+               COALESCE((SELECT jsonb_agg(ci.item_json ORDER BY COALESCE(ci.closed_at, ci.activated_at) DESC, ci.id DESC) FROM context_items ci), '[]'::jsonb)::text AS items_json
     </select>
 </mapper>

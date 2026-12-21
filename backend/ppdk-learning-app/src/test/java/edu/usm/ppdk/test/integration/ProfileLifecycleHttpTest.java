@@ -68,7 +68,7 @@ class ProfileLifecycleHttpTest {
         String alias="\uD83D\uDE00".repeat(40);
         var edited=a.send("PATCH",path,json.writeValueAsString(Map.of("alias"," "+alias+" ","avatarKey","AVATAR_2","settings",settings(2,true,true,"LEAF"))),"\"1\"",true);
         assertEquals(200,edited.statusCode());assertEquals("\"2\"",edited.headers().firstValue("ETag").orElseThrow());var value=body(edited);
-        assertEquals(Set.of("id","ownerTeacherId","alias","avatarKey","settings","archived","version"),value.keySet());assertEquals(alias,value.get("alias"));assertEquals(settings(2,true,true,"LEAF"),value.get("settings"));assertEquals("AVATAR_2",value.get("avatarKey"));assertEquals(teacherA.toString(),value.get("ownerTeacherId"));
+        assertEquals(Set.of("id","ownerTeacherId","alias","avatarKey","settings","archived","version"),value.keySet());assertEquals(alias,value.get("alias"));assertEquals(expectedSettings(2,true,true,"LEAF","en"),value.get("settings"));assertEquals("AVATAR_2",value.get("avatarKey"));assertEquals(teacherA.toString(),value.get("ownerTeacherId"));
         String before=profileRow(id);
         var same=a.send("PATCH",path,json.writeValueAsString(Map.of("alias",alias,"avatarKey","AVATAR_2","settings",settings(2,true,true,"LEAF"))),"\"2\"",true);
         assertEquals(200,same.statusCode());assertEquals(value,body(same));assertEquals("\"2\"",same.headers().firstValue("ETag").orElseThrow());assertEquals(before,profileRow(id));
@@ -113,7 +113,7 @@ class ProfileLifecycleHttpTest {
         var f=prepared(usernameA);String snapshot=contextRow(f.context);var next=f.state.send("PATCH","/students/"+f.student,json.writeValueAsString(Map.of("settings",settings(2,true,true,"LEAF"))),"\"1\"",true);assertEquals(200,next.statusCode());
         code(409,"CONTEXT_STALE",f.state.send("POST","/learning-contexts/"+f.context+"/activate",activation(f),null,true));assertEquals(snapshot,contextRow(f.context));assertEquals(f.bundle,body(f.state.send("GET","/learning-contexts/"+f.context+"/bundle",null,null,false)));assertEquals("TEACHER",body(f.state.send("GET","/auth/session",null,null,false)).get("mode"));
         var p=body(f.state.send("GET","/students/"+f.student+"/plan",null,null,false));String id=UUID.randomUUID().toString();var result=f.state.send("POST","/learning-contexts",prepareBody(id,f.student,(String)p.get("revisionId"),2,UUID.randomUUID().toString()),null,true);assertEquals(201,result.statusCode());
-        var bundle=body(f.state.send("GET","/learning-contexts/"+id+"/bundle",null,null,false));assertEquals(settings(2,true,true,"LEAF"),bundle.get("settings"));
+        var bundle=body(f.state.send("GET","/learning-contexts/"+id+"/bundle",null,null,false));assertEquals(expectedSettings(2,true,true,"LEAF","en"),bundle.get("settings"));
     }
 
     @Test void planEditInvalidatesPreparedButRetainsOldRevisionAndFrozenBundle() throws Exception {
@@ -145,7 +145,7 @@ class ProfileLifecycleHttpTest {
         var payload=payload(f);String attempt=(String)payload.get("attemptId");var accepted=f.state.send("PUT","/attempts/"+attempt,json.writeValueAsString(payload),null,true);assertEquals(201,accepted.statusCode());assertEquals("STAR",body(accepted).get("rewardKind"));assertEquals(1,scalar("SELECT count(*) FROM reward_grant WHERE attempt_id='"+attempt+"'::uuid"));
         assertEquals(200,owner.send("POST","/learning-contexts/"+f.context+"/close",null,null,true).statusCode());code(401,"AUTH_REQUIRED",f.state.send("PUT","/attempts/"+attempt,json.writeValueAsString(payload),null,true));
         payload.put("attemptId",UUID.randomUUID().toString());var history=owner.send("PUT","/attempts/"+payload.get("attemptId"),json.writeValueAsString(payload),null,true);assertEquals(201,history.statusCode());assertEquals("STAR",body(history).get("rewardKind"));
-        var detail=body(owner.send("GET","/attempts/"+attempt,null,null,false));assertEquals(f.bundle,detail.get("bundle"));assertEquals(settings(3,false,false,"STAR"),detail.get("settings"));assertEquals(1,scalar("SELECT count(*) FROM student_profile WHERE id='"+f.student+"'::uuid AND archived_at IS NOT NULL"));
+        var detail=body(owner.send("GET","/attempts/"+attempt,null,null,false));assertEquals(f.bundle,detail.get("bundle"));assertEquals(expectedSettings(3,false,false,"STAR","en"),detail.get("settings"));assertEquals(1,scalar("SELECT count(*) FROM student_profile WHERE id='"+f.student+"'::uuid AND archived_at IS NOT NULL"));
     }
 
     @Test void updateFaultRollsBackProfileAndSessionThenSameVersionCanSucceed() throws Exception {
@@ -193,6 +193,7 @@ class ProfileLifecycleHttpTest {
     private String prepareBody(String context,String student,String revision,int version,String device){return json.writeValueAsString(Map.of("contextId",context,"studentId",student,"planRevisionId",revision,"expectedProfileVersion",version,"deviceId",device));}
     private Map<String,Object> payload(Fixture f) throws Exception {try(var input=getClass().getClassLoader().getResourceAsStream("evidence-fixtures/golden-attempts.json")){var cases=(List<?>)json.readValue(input,Map.class).get("cases");var source=(Map<?,?>)((Map<?,?>)cases.get(1)).get("request");Map<String,Object> p=json.readValue(json.writeValueAsString(source),Map.class);p.put("attemptId",UUID.randomUUID().toString());p.put("contextId",f.context);p.put("deviceId",f.device);return p;}}
     private Map<String,Object> settings(int options,boolean sound,boolean celebration,String reward){return Map.of("optionCount",options,"soundEnabled",sound,"celebrationEnabled",celebration,"rewardKind",reward);}
+    private Map<String,Object> expectedSettings(int options,boolean sound,boolean celebration,String reward,String language){return Map.of("optionCount",options,"soundEnabled",sound,"celebrationEnabled",celebration,"rewardKind",reward,"language",language);}
     private String draft(String alias){return json.writeValueAsString(Map.of("alias",alias,"avatarKey","AVATAR_1","settings",settings(3,false,false,"STAR")));}
     private String plan(String activity){return json.writeValueAsString(Map.of("entries",List.of(Map.of("activityId",activity,"activityVersion",1))));}
     private String create(State a,String alias) throws Exception {var response=a.send("POST","/students",draft(alias),null,true);assertEquals(201,response.statusCode());return (String)body(response).get("id");}

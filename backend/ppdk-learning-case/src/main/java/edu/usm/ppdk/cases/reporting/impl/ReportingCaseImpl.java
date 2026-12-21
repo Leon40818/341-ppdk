@@ -24,7 +24,8 @@ public final class ReportingCaseImpl implements IReportingCase {
             var student=new StudentId(studentId);identity.requireOwnedStudent(owner,student,false);var filter=new ReportFilterVO(input.from(),input.to(),input.activityId());
             var p=queries.summary(owner,student,filter);
             return new SummaryResponseDTO(studentId,clock.instant().truncatedTo(ChronoUnit.MILLIS),p.latestReceivedAt(),filter.from(),filter.to(),AttemptViews.counts(p.counts()),
-                p.completedCount(),p.finishedWithSkipsCount(),p.endedEarlyCount(),p.rewardCount(),p.completionRate(),p.firstCorrectRate(),p.responseCoverage(),p.resolutionRate(),"UNKNOWN","UNKNOWN");
+                p.completedCount(),p.finishedWithSkipsCount(),p.endedEarlyCount(),p.rewardCount(),p.completionRate(),p.firstCorrectRate(),p.responseCoverage(),p.resolutionRate(),"UNKNOWN","UNKNOWN",
+                p.plannedActivityCount(),p.completedActivityCount(),p.unstartedActivityCount(),p.sessionCompletionRate());
         });
     }
     public AttemptPageResponseDTO list(CallerSecurityDTO caller,UUID studentId,ReportFilterRequestDTO input,int page,int pageSize) {
@@ -32,7 +33,19 @@ public final class ReportingCaseImpl implements IReportingCase {
             var student=new StudentId(studentId);identity.requireOwnedStudent(owner,student,false);
             if(page<0 || pageSize<1 || pageSize>50)throw BusinessException.invalid("page","Invalid pagination");
             var p=queries.list(owner,student,new ReportFilterVO(input.from(),input.to(),input.activityId()),page,pageSize);
-            return new AttemptPageResponseDTO(p.items().stream().map(i->new AttemptListItemResponseDTO(i.attemptId(),i.activity().id(),i.activity().version(),i.state().wireValue(),i.occurredAt(),i.receivedAt(),i.activeMs(),AttemptViews.counts(i.counts()))).toList(),p.page(),p.pageSize(),p.total());
+            return new AttemptPageResponseDTO(p.items().stream().map(i->new AttemptListItemResponseDTO(i.attemptId(),i.contextId(),i.activity().id(),i.activity().version(),i.state().wireValue(),i.occurredAt(),i.receivedAt(),i.activeMs(),AttemptViews.counts(i.counts()))).toList(),p.page(),p.pageSize(),p.total());
+        });
+    }
+    public StudentContextListResponseDTO listContexts(CallerSecurityDTO caller,UUID studentId,ReportFilterRequestDTO input,int page,int pageSize) {
+        return access.execute(caller,false,owner->{
+            var student=new StudentId(studentId);identity.requireOwnedStudent(owner,student,false);
+            if(page<0 || pageSize<1 || pageSize>50)throw BusinessException.invalid("page","Invalid pagination");
+            var p=queries.listContexts(owner,student,new ReportFilterVO(input.from(),input.to(),input.activityId()),page,pageSize);
+            return new StudentContextListResponseDTO(p.items().stream().map(c->new StudentContextItemResponseDTO(
+                c.contextId(),c.status(),c.planRevisionId(),c.language(),c.activatedAt(),c.closedAt(),
+                c.plannedActivityCount(),c.completedActivityCount(),c.unstartedActivityCount(),
+                c.activities().stream().map(a->new ContextPlannedActivityResponseDTO(a.position(),a.activity().id(),a.activity().version(),a.title(),a.status(),a.attemptId(),a.occurredAt())).toList()
+            )).toList(),p.page(),p.pageSize(),p.total());
         });
     }
     public AttemptDetailResponseDTO detail(CallerSecurityDTO caller,UUID id) {

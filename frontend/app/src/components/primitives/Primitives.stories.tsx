@@ -59,29 +59,30 @@ export const Cmp10FeedbackAndSaving: Story = {
   ),
 };
 
-function OverlayHost({ initial }: { initial?: boolean }) {
-  const [drawer, setDrawer] = useState<boolean | undefined>(initial);
+function OverlayHost({ initial }: { initial?: 'default' | 'wide' }) {
+  const [modalSize, setModalSize] = useState<'default' | 'wide' | undefined>(initial);
   return (
     <PageFrame className="teacher-main">
       <Identity title="Learning supports" />
       <div className="row">
-        <Button onClick={() => setDrawer(false)}>Open dialog</Button>
-        <Button variant="secondary" onClick={() => setDrawer(true)}>
-          Open drawer
+        <Button onClick={() => setModalSize('default')}>Open dialog</Button>
+        <Button variant="secondary" onClick={() => setModalSize('wide')}>
+          Open wide modal
         </Button>
         <Popover label="Read-only quick view">
           <p>Only this learning session. Changes to the profile apply next time.</p>
         </Popover>
       </div>
-      {drawer !== undefined && (
+      {modalSize !== undefined && (
         <Dialog
-          drawer={drawer}
+          size={modalSize}
+          initialFocus={modalSize === 'wide' ? 'heading' : 'safe-action'}
           title="Review this learning session"
-          onClose={() => setDrawer(undefined)}
+          onClose={() => setModalSize(undefined)}
         >
           <SettingsSummary settings={settings} />
           <div className="actions">
-            <Button data-safe variant="secondary" onClick={() => setDrawer(undefined)}>
+            <Button data-safe variant="secondary" onClick={() => setModalSize(undefined)}>
               Keep learning supports
             </Button>
           </div>
@@ -93,9 +94,9 @@ function OverlayHost({ initial }: { initial?: boolean }) {
 
 export const Cmp15OverlayContainers: Story = { render: () => <OverlayHost /> };
 
-export const Cmp15Modal: Story = { render: () => <OverlayHost initial={false} /> };
+export const Cmp15Modal: Story = { render: () => <OverlayHost initial="default" /> };
 
-export const Cmp15Drawer: Story = { render: () => <OverlayHost initial={true} /> };
+export const Cmp15WideModal: Story = { render: () => <OverlayHost initial="wide" /> };
 
 export const Cmp15InlineDisclosure: Story = {
   render: () => (

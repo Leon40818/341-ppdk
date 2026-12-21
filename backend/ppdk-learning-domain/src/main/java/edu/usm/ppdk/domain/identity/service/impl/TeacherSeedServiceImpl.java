@@ -29,7 +29,12 @@ public final class TeacherSeedServiceImpl implements ITeacherSeedService {
             }
             return;
         }
-        teachers.insertSeed(new TeacherAccountEntity(id, username, passwords.encodeSeed(rawPassword), true),
+        String displayName = switch (username.value()) {
+            case "demo-a" -> "Teacher Demo A";
+            case "demo-b" -> "Teacher Demo B";
+            default -> "";
+        };
+        teachers.insertSeed(new TeacherAccountEntity(id, username, displayName, passwords.encodeSeed(rawPassword), true),
                 clock.instant().truncatedTo(ChronoUnit.MILLIS));
     }
 }

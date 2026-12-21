@@ -3,11 +3,13 @@ package edu.usm.ppdk.domain.identity.service.impl;
 import edu.usm.ppdk.domain.identity.adapter.port.IStudentQueryPort;
 import edu.usm.ppdk.domain.identity.adapter.repository.IStudentProfileRepository;
 import edu.usm.ppdk.domain.identity.model.valobj.OwnedStudentSnapshotVO;
+import edu.usm.ppdk.domain.identity.model.valobj.StudentListQueryVO;
 import edu.usm.ppdk.domain.identity.model.valobj.StudentPageVO;
 import edu.usm.ppdk.domain.identity.service.IIdentityPolicy;
 import edu.usm.ppdk.types.common.StudentId;
 import edu.usm.ppdk.types.common.TeacherId;
 import edu.usm.ppdk.types.exception.BusinessException;
+import java.util.Objects;
 
 public final class IdentityPolicyImpl implements IIdentityPolicy {
     private final IStudentProfileRepository profiles;
@@ -20,9 +22,9 @@ public final class IdentityPolicyImpl implements IIdentityPolicy {
         return result.filter(s -> s.id().equals(id) && s.ownerTeacherId().equals(owner))
                 .orElseThrow(() -> new BusinessException("RESOURCE_NOT_FOUND", "Student was not found"));
     }
-    public StudentPageVO listOwned(TeacherId owner, boolean includeArchived, int page, int pageSize) {
-        if (page < 0 || pageSize < 1 || pageSize > 50) throw BusinessException.invalid("page", "Invalid pagination");
-        var result = queries.page(owner, includeArchived, page, pageSize);
+    public StudentPageVO listOwned(TeacherId owner, StudentListQueryVO query) {
+        Objects.requireNonNull(query, "Student list query is required");
+        var result = queries.page(owner, query);
         if (result.items().stream().anyMatch(s -> !s.ownerTeacherId().equals(owner))) {
             throw new IllegalStateException("Student query violated owner scope");
         }

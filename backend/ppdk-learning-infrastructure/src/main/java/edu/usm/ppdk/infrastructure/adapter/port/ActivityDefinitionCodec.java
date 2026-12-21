@@ -71,6 +71,16 @@ public final class ActivityDefinitionCodec {
         return json.writeValueAsString(definition(activity, true));
     }
 
+    public String writeItemsJson(ActivityVersionAggregate activity) {
+        return json.writeValueAsString(activity.items().stream().map(itemCodecs::write).toList());
+    }
+
+    public String writeResourcesJson(ActivityVersionAggregate activity) {
+        return json.writeValueAsString(activity.resources().stream().sorted(Comparator.comparing(ContentResourceVO::url))
+                .map(resource -> new TreeMap<String, Object>(Map.of("url", resource.url(), "sha256", resource.sha256(),
+                        "bytes", resource.bytes(), "mediaType", resource.mediaType()))).toList());
+    }
+
     public String digest(ActivityVersionAggregate activity) {
         return sha256(json.writeValueAsString(definition(activity, false)).getBytes(StandardCharsets.UTF_8));
     }

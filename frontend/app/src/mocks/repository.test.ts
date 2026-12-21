@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { setupServer } from 'msw/node';
-import { createHandlers } from './handlers';
+import { createHandlers, setOperationFault } from './handlers';
+import { MOCK_REGISTRATION_KEY } from './repository';
 
 const server = setupServer(...createHandlers('http://stateful.test'));
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
@@ -268,15 +269,23 @@ it('BE-04: teacher-session returns 404 on mismatched contextId and unified 401 I
   expect((await call('/auth/logout', 'POST')).status).toBe(204);
   csrf = (await (await call('/auth/csrf')).json()).token;
 
-  // Sign in as owner teacher and verify 6-pack catalog includes ms pack
+  // Sign in as owner teacher and verify 5-pack bilingual catalog (?locale=en|ms)
   await login('owner-teacher-be04');
   const catalog = await (await call('/activities')).json();
-  expect(catalog.items).toHaveLength(6);
+  expect(catalog.items).toHaveLength(5);
   expect(
-    catalog.items.some(
-      (a: { id: string; locale: string }) => a.id === 'asas-komunikasi-ms' && a.locale === 'ms',
+    catalog.items.every(
+      (a: { locale: string; availableLocales: string[] }) =>
+        a.locale === 'en' && a.availableLocales.join(',') === 'en,ms',
     ),
   ).toBe(true);
+  const catalogMs = await (await call('/activities?locale=ms')).json();
+  expect(catalogMs.items).toHaveLength(5);
+  expect(catalogMs.items.every((a: { locale: string }) => a.locale === 'ms')).toBe(true);
+  expect((await call('/activities?locale=fr')).status).toBe(422);
+
+  // Retired asas-komunikasi-ms@1 remains readable historically but rejected in replacePlan
+  expect((await call('/activities/asas-komunikasi-ms/versions/1')).status).toBe(200);
 
   const student = await (
     await call('/students', 'POST', {
@@ -287,14 +296,26 @@ it('BE-04: teacher-session returns 404 on mismatched contextId and unified 401 I
         soundEnabled: false,
         celebrationEnabled: false,
         rewardKind: 'STAR',
+        language: 'ms',
       },
     })
   ).json();
+  expect(student.settings.language).toBe('ms');
+  expect(
+    (
+      await call(
+        `/students/${student.id}/plan`,
+        'PUT',
+        { entries: [{ activityId: 'asas-komunikasi-ms', activityVersion: 1 }] },
+        '"0"',
+      )
+    ).status,
+  ).toBe(422);
   const plan = await (
     await call(
       `/students/${student.id}/plan`,
       'PUT',
-      { entries: [{ activityId: 'asas-komunikasi-ms', activityVersion: 1 }] },
+      { entries: [{ activityId: 'everyday-communication', activityVersion: 1 }] },
       '"0"',
     )
   ).json();
@@ -349,6 +370,196 @@ it('BE-04: teacher-session returns 404 on mismatched contextId and unified 401 I
     password: 'virtual-password',
   });
   expect(ok.status).toBe(200);
-  expect(await ok.json()).toMatchObject({ mode: 'TEACHER' });
+  expect(await ok.json()).toMatchObject({
+    mode: 'TEACHER',
+    username: 'owner-teacher-be04',
+  });
   csrf = (await (await call('/auth/csrf')).json()).token;
+});
+
+it('ADR-0002: enforces registerTeacher secrets/uniqueness/rate-limits and computes planned-session Summary + /contexts history', async () => {
+  expect((await call('/auth/logout', 'POST')).status).toBe(204);
+  csrf = (await (await call('/auth/csrf')).json()).token;
+
+  // Invalid secret -> 403 INVALID_REGISTRATION_SECRET
+  const badSecret = await call('/auth/register', 'POST', {
+    registrationKey: 'wrong-key',
+    username: 'cikgu-aisyah',
+    password: 'valid-password-123',
+    displayName: 'Cikgu Aisyah',
+  });
+  expect(badSecret.status).toBe(403);
+  expect((await badSecret.json()).code).toBe('INVALID_REGISTRATION_SECRET');
+
+  // Rate limit -> 429 RATE_LIMITED with Retry-After
+  setOperationFault('registerTeacher', '429');
+  const limited = await call('/auth/register', 'POST', {
+    registrationKey: MOCK_REGISTRATION_KEY,
+    username: 'cikgu-aisyah',
+    password: 'valid-password-123',
+    displayName: 'Cikgu Aisyah',
+  });
+  expect(limited.status).toBe(429);
+  expect(limited.headers.get('Retry-After')).toBe('60');
+  expect((await limited.json()).code).toBe('RATE_LIMITED');
+
+  // Valid registration -> 201 Created SessionView with username & displayName
+  const registered = await call('/auth/register', 'POST', {
+    registrationKey: MOCK_REGISTRATION_KEY,
+    username: 'Cikgu-Aisyah',
+    password: 'valid-password-123',
+    displayName: 'Cikgu Aisyah',
+  });
+  expect(registered.status).toBe(201);
+  const regSession = await registered.json();
+  expect(regSession).toMatchObject({
+    mode: 'TEACHER',
+    username: 'cikgu-aisyah',
+    displayName: 'Cikgu Aisyah',
+  });
+  csrf = (await (await call('/auth/csrf')).json()).token;
+
+  // Duplicate username -> 409 USERNAME_TAKEN
+  const duplicate = await call('/auth/register', 'POST', {
+    registrationKey: MOCK_REGISTRATION_KEY,
+    username: 'cikgu-aisyah',
+    password: 'valid-password-123',
+    displayName: 'Duplicate Name',
+  });
+  expect(duplicate.status).toBe(409);
+  expect((await duplicate.json()).code).toBe('USERNAME_TAKEN');
+
+  // Create BM student, plan 3 activities, complete 1 of 3, close session, and verify Summary + /contexts
+  const student = await (
+    await call('/students', 'POST', {
+      alias: 'Demo BM Session',
+      avatarKey: 'AVATAR_2',
+      settings: {
+        optionCount: 3,
+        soundEnabled: true,
+        celebrationEnabled: false,
+        rewardKind: 'STAR',
+        language: 'ms',
+      },
+    })
+  ).json();
+  const plan = await (
+    await call(
+      `/students/${student.id}/plan`,
+      'PUT',
+      {
+        entries: [
+          { activityId: 'object-recognition', activityVersion: 1 },
+          { activityId: 'quantity-one-five', activityVersion: 1 },
+          { activityId: 'daily-sequences', activityVersion: 1 },
+        ],
+      },
+      '"0"',
+    )
+  ).json();
+  const deviceId = crypto.randomUUID();
+  const contextId = crypto.randomUUID();
+  const info = await (
+    await call('/learning-contexts', 'POST', {
+      contextId,
+      studentId: student.id,
+      planRevisionId: plan.revisionId,
+      expectedProfileVersion: student.version,
+      deviceId,
+    })
+  ).json();
+  const bundle = await (await call(`/learning-contexts/${contextId}/bundle`)).json();
+  expect(bundle.settings.language).toBe('ms');
+  expect(bundle.activities[0].locale).toBe('ms');
+  expect(bundle.activities[0].items[0].instructionAudioUrl).toContain('-ms.wav');
+
+  expect(
+    (
+      await call(`/learning-contexts/${contextId}/activate`, 'POST', {
+        bundleDigest: info.bundleDigest,
+      })
+    ).status,
+  ).toBe(200);
+  csrf = (await (await call('/auth/csrf')).json()).token;
+
+  // Registering during LEARNER mode -> 403 ROLE_FORBIDDEN without revoking learner session
+  const learnerReg = await call('/auth/register', 'POST', {
+    registrationKey: MOCK_REGISTRATION_KEY,
+    username: 'blocked-during-learner',
+    password: 'valid-password-123',
+    displayName: 'Blocked Teacher',
+  });
+  expect(learnerReg.status).toBe(403);
+  expect((await learnerReg.json()).code).toBe('ROLE_FORBIDDEN');
+
+  // Submit 1 completed attempt for slot 1 (object-recognition)
+  const attemptId = crypto.randomUUID();
+  const putRes = await call(`/attempts/${attemptId}`, 'PUT', {
+    attemptId,
+    contextId,
+    activityId: 'object-recognition',
+    activityVersion: 1,
+    payloadVersion: 1,
+    deviceId,
+    startedAt: '2026-12-06T10:00:00.000Z',
+    endedAt: '2026-12-06T10:01:00.000Z',
+    activeMs: 5000,
+    endReason: 'FINISHED',
+    items: bundle.activities[0].items.map((item: { id: string; correctChoiceId: string }) => ({
+      itemId: item.id,
+      visited: true,
+      activeMs: 1000,
+      events: [
+        {
+          seq: 1,
+          kind: 'ANSWER',
+          answer: { type: 'SELECT_ONE', selectedChoiceId: item.correctChoiceId },
+        },
+      ],
+    })),
+  });
+  expect(putRes.status).toBe(201);
+
+  // Switch back to teacher and inspect ACTIVE context before closing
+  expect(
+    (
+      await call(`/learning-contexts/${contextId}/teacher-session`, 'POST', {
+        username: 'cikgu-aisyah',
+        password: 'valid-password-123',
+      })
+    ).status,
+  ).toBe(200);
+  csrf = (await (await call('/auth/csrf')).json()).token;
+
+  const activeContexts = await (await call(`/students/${student.id}/contexts`)).json();
+  expect(activeContexts.total).toBe(1);
+  expect(activeContexts.items[0]).toMatchObject({
+    contextId,
+    status: 'ACTIVE',
+    language: 'ms',
+    plannedActivityCount: 3,
+    completedActivityCount: 1,
+    unstartedActivityCount: 2,
+  });
+  expect(activeContexts.items[0].activities.map((a: { status: string }) => a.status)).toEqual([
+    'completed',
+    'unstarted',
+    'unstarted',
+  ]);
+  expect(activeContexts.items[0].activities[0].attemptId).toBe(attemptId);
+
+  // Close session -> Summary reflects 1 of 3 planned (0.333333) rather than 100%
+  expect((await call(`/learning-contexts/${contextId}/close`, 'POST')).status).toBe(200);
+  const summary = await (await call(`/students/${student.id}/summary`)).json();
+  expect(summary).toMatchObject({
+    completedCount: 1,
+    plannedActivityCount: 3,
+    completedActivityCount: 1,
+    unstartedActivityCount: 2,
+    sessionCompletionRate: 0.333333,
+    completionRate: 0.333333,
+  });
+
+  const attemptsPage = await (await call(`/students/${student.id}/attempts`)).json();
+  expect(attemptsPage.items[0].contextId).toBe(contextId);
 });

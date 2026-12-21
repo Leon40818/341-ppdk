@@ -67,25 +67,29 @@ class SecurityMatrixHttpTest {
             var response=actor.send(op.method,op.path,op.body,op.etag,true,Map.of("Accept",List.of("text/plain")));
             problem(406,"NOT_ACCEPTABLE",response);record("UNACCEPTABLE",op.id,406,response);checked++;
         }
-        assertEquals(22,checked);assertEquals(before,history(f.student));assertEquals(session,session(teacher));assertEquals(learnerSession,session(f.learner));assertEquals(students,countStudents());
+        assertEquals(24,checked);assertEquals(before,history(f.student));assertEquals(session,session(teacher));assertEquals(learnerSession,session(f.learner));assertEquals(students,countStudents());
         var noBodyLogout=teacher.send("POST","/auth/logout",null,null,true,Map.of("Accept",List.of("text/plain")));assertEquals(204,noBodyLogout.statusCode());assertEquals("",noBodyLogout.body());
     }
 
     @Test void anonymousMatrixCoversAllTwentyThreeOperationsWithoutLearningWrites() throws Exception {
         var f=activated();var anonymous=new State();anonymous.csrf=(String)body(anonymous.send("GET","/auth/csrf",null,null,false,Map.of())).get("token");String before=history(f.student);int checked=0;
         for(var op:operations(f)){
-            var response=anonymous.send(op.method,op.path,op.body,op.etag,true,Map.of());int expected=Set.of("readCsrf","readSession").contains(op.id)?200:401;
-            if(expected==401)problem(401,op.id.equals("login")?"INVALID_CREDENTIALS":"AUTH_REQUIRED",response);else assertEquals(200,response.statusCode());record("ANONYMOUS",op.id,expected,response);checked++;
+            var response=anonymous.send(op.method,op.path,op.body,op.etag,true,Map.of());
+            int expected=Set.of("readCsrf","readSession").contains(op.id)?200:op.id.equals("registerTeacher")?403:401;
+            if(expected==403)problem(403,"INVALID_REGISTRATION_SECRET",response);
+            else if(expected==401)problem(401,op.id.equals("login")?"INVALID_CREDENTIALS":"AUTH_REQUIRED",response);
+            else assertEquals(200,response.statusCode());
+            record("ANONYMOUS",op.id,expected,response);checked++;
         }
-        assertEquals(23,checked);assertEquals(before,history(f.student));
+        assertEquals(25,checked);assertEquals(before,history(f.student));
     }
 
     @Test void learnerDeniesEveryTeacherOnlyOperationAndGenericLoginAndPreservesFailedSession() throws Exception {
         var f=activated();String before=history(f.student),session=session(f.learner);int checked=0;
-        for(var op:operations(f))if(teacherOnly().contains(op.id) || op.id.equals("login")){
+        for(var op:operations(f))if(teacherOnly().contains(op.id) || op.id.equals("login") || op.id.equals("registerTeacher")){
             var response=f.learner.send(op.method,op.path,op.body,op.etag,true,Map.of());problem(403,"ROLE_FORBIDDEN",response);record("LEARNER",op.id,403,response);checked++;
         }
-        assertEquals(15,checked);assertEquals(before,history(f.student));assertEquals(session,session(f.learner));
+        assertEquals(17,checked);assertEquals(before,history(f.student));assertEquals(session,session(f.learner));
         var teacher=login(usernameA);String teacherSession=session(teacher);
         var learnerOnly=operations(f).stream().filter(o->o.id.equals("createContextTeacherSession")).findFirst().orElseThrow();
         var teacherDenied=teacher.send(learnerOnly.method,learnerOnly.path,learnerOnly.body,learnerOnly.etag,true,Map.of());
@@ -97,10 +101,10 @@ class SecurityMatrixHttpTest {
 
     @Test void everyObjectOperationHidesOtherTeacherObjectsWithoutTouchOrWrites() throws Exception {
         var f=activated();var other=login(usernameB);String before=history(f.student),session=session(other),learnerSession=session(f.learner);int checked=0;
-        for(var op:operations(f))if(Set.of("readStudent","updateStudent","readPlan","replacePlan","readSummary","listAttempts","readAttempt","prepareContext","readContext","readBundle","activateContext","closeContext","receiveAttempt","resumeContext").contains(op.id)){
+        for(var op:operations(f))if(Set.of("readStudent","updateStudent","readPlan","replacePlan","readSummary","listAttempts","listStudentContexts","readAttempt","prepareContext","readContext","readBundle","activateContext","closeContext","receiveAttempt","resumeContext").contains(op.id)){
             var response=other.send(op.method,op.path,op.body,op.etag,true,Map.of());problem(404,"RESOURCE_NOT_FOUND",response);record("OTHER_TEACHER",op.id,404,response);checked++;
         }
-        assertEquals(14,checked);
+        assertEquals(15,checked);
         var otherTeacherHelp=f.learner.send("POST","/learning-contexts/"+f.context+"/teacher-session",json.writeValueAsString(Map.of("username",usernameB,"password",password)),null,true,Map.of());
         problem(401,"INVALID_CREDENTIALS",otherTeacherHelp);record("OTHER_TEACHER_HELP","createContextTeacherSession",401,otherTeacherHelp);
         var unboundContextHelp=f.learner.send("POST","/learning-contexts/"+UUID.randomUUID()+"/teacher-session",json.writeValueAsString(Map.of("username",usernameA,"password",password)),null,true,Map.of());
@@ -118,7 +122,7 @@ class SecurityMatrixHttpTest {
             }
             checked++;
         }
-        assertEquals(11,checked);assertEquals(before,history(f.student));assertEquals(session,session(teacher));assertEquals(learnerSession,session(f.learner));assertEquals(students,countStudents());
+        assertEquals(12,checked);assertEquals(before,history(f.student));assertEquals(session,session(teacher));assertEquals(learnerSession,session(f.learner));assertEquals(students,countStudents());
     }
 
     @Test void safeProblemSecurityHeadersAndTransportLimitDoNotEchoCanary() throws Exception {
@@ -132,14 +136,14 @@ class SecurityMatrixHttpTest {
 
     private record Op(String id,String method,String path,String body,String etag) { }
     private record Fixture(State learner,String student,String context,String device,String digest,String revision,String attempt,Map<String,Object> payload) { }
-    private Set<String> teacherOnly(){return Set.of("listStudents","createStudent","readStudent","updateStudent","listActivities","readActivity","readPlan","replacePlan","readSummary","listAttempts","readAttempt","prepareContext","closeContext","resumeContext");}
+    private Set<String> teacherOnly(){return Set.of("listStudents","createStudent","readStudent","updateStudent","listActivities","readActivity","readPlan","replacePlan","readSummary","listAttempts","listStudentContexts","readAttempt","prepareContext","closeContext","resumeContext");}
     private List<Op> operations(Fixture f){
         String student="/students/"+f.student,context="/learning-contexts/"+f.context;
-        return List.of(new Op("readCsrf","GET","/auth/csrf",null,null),new Op("readSession","GET","/auth/session",null,null),new Op("login","POST","/auth/login",json.writeValueAsString(Map.of("username",usernameA,"password",password+"-wrong")),null),new Op("logout","POST","/auth/logout",null,null),
+        return List.of(new Op("readCsrf","GET","/auth/csrf",null,null),new Op("readSession","GET","/auth/session",null,null),new Op("login","POST","/auth/login",json.writeValueAsString(Map.of("username",usernameA,"password",password+"-wrong")),null),new Op("registerTeacher","POST","/auth/register",json.writeValueAsString(Map.of("registrationKey","wrong-key-matrix","username","matrix-"+UUID.randomUUID(),"password","validpass123","displayName","Matrix Teacher")),null),new Op("logout","POST","/auth/logout",null,null),
                 new Op("listStudents","GET","/students",null,null),new Op("createStudent","POST","/students",draft(),null),new Op("readStudent","GET",student,null,null),new Op("updateStudent","PATCH",student,"{\"alias\":\"Must not commit\"}","\"1\""),
                 new Op("listActivities","GET","/activities",null,null),new Op("readActivity","GET","/activities/object-recognition/versions/1",null,null),new Op("readPlan","GET",student+"/plan",null,null),new Op("replacePlan","PUT",student+"/plan","{\"entries\":[{\"activityId\":\"object-recognition\",\"activityVersion\":1}]}","\"1\""),
                 new Op("prepareContext","POST","/learning-contexts",json.writeValueAsString(Map.of("contextId",UUID.randomUUID().toString(),"studentId",f.student,"planRevisionId",f.revision,"expectedProfileVersion",1,"deviceId",UUID.randomUUID().toString())),null),new Op("readContext","GET",context,null,null),new Op("readBundle","GET",context+"/bundle",null,null),new Op("activateContext","POST",context+"/activate",json.writeValueAsString(Map.of("bundleDigest",f.digest)),null),new Op("closeContext","POST",context+"/close",null,null),
-                new Op("receiveAttempt","PUT","/attempts/"+f.attempt,json.writeValueAsString(f.payload),null),new Op("readAttempt","GET","/attempts/"+f.attempt,null,null),new Op("readSummary","GET",student+"/summary",null,null),new Op("listAttempts","GET",student+"/attempts",null,null),
+                new Op("receiveAttempt","PUT","/attempts/"+f.attempt,json.writeValueAsString(f.payload),null),new Op("readAttempt","GET","/attempts/"+f.attempt,null,null),new Op("readSummary","GET",student+"/summary",null,null),new Op("listAttempts","GET",student+"/attempts",null,null),new Op("listStudentContexts","GET",student+"/contexts",null,null),
                 new Op("createContextTeacherSession","POST",context+"/teacher-session",json.writeValueAsString(Map.of("username",usernameA,"password",password+"-wrong")),null),
                 new Op("resumeContext","POST",context+"/resume",null,null));
     }

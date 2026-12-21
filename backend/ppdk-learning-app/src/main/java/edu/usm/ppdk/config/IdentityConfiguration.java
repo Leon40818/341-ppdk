@@ -3,14 +3,17 @@ package edu.usm.ppdk.config;
 import edu.usm.ppdk.domain.identity.adapter.port.ICredentialPort;
 import edu.usm.ppdk.domain.identity.adapter.port.IPasswordPort;
 import edu.usm.ppdk.domain.identity.adapter.repository.IBrowserSessionRepository;
+import edu.usm.ppdk.domain.identity.adapter.repository.ISystemSecretRepository;
 import edu.usm.ppdk.domain.identity.adapter.repository.ITeacherAccountRepository;
 import edu.usm.ppdk.domain.identity.service.impl.AuthenticationServiceImpl;
 import edu.usm.ppdk.domain.identity.service.impl.SessionServiceImpl;
 import edu.usm.ppdk.domain.identity.service.impl.LoginAttemptLimiter;
+import edu.usm.ppdk.domain.identity.service.impl.TeacherRegistrationServiceImpl;
 import edu.usm.ppdk.domain.identity.service.impl.TeacherSeedServiceImpl;
 import edu.usm.ppdk.infrastructure.adapter.port.CredentialPort;
 import edu.usm.ppdk.infrastructure.adapter.port.PasswordPort;
 import edu.usm.ppdk.infrastructure.adapter.repository.BrowserSessionRepository;
+import edu.usm.ppdk.infrastructure.adapter.repository.SystemSecretRepository;
 import edu.usm.ppdk.infrastructure.adapter.repository.TeacherAccountRepository;
 import edu.usm.ppdk.infrastructure.dao.IIdentityDao;
 import org.springframework.context.annotation.Bean;
@@ -26,11 +29,17 @@ public class IdentityConfiguration {
     @Bean public IPasswordPort passwordPort() { return new PasswordPort(); }
     @Bean public IBrowserSessionRepository browserSessions(IIdentityDao dao) { return new BrowserSessionRepository(dao); }
     @Bean public ITeacherAccountRepository teacherAccounts(IIdentityDao dao) { return new TeacherAccountRepository(dao); }
+    @Bean public ISystemSecretRepository systemSecrets(IIdentityDao dao) { return new SystemSecretRepository(dao); }
     @Bean public SessionServiceImpl sessionPolicy(IBrowserSessionRepository sessions, ICredentialPort credentials, Clock clock) {
         return new SessionServiceImpl(sessions, credentials, clock);
     }
     @Bean public AuthenticationServiceImpl authenticationService(ITeacherAccountRepository teachers, IPasswordPort passwords) {
         return new AuthenticationServiceImpl(teachers, passwords);
+    }
+    @Bean public TeacherRegistrationServiceImpl teacherRegistrationService(ITeacherAccountRepository teachers,
+                                                                           ISystemSecretRepository systemSecrets,
+                                                                           IPasswordPort passwords, Clock clock) {
+        return new TeacherRegistrationServiceImpl(teachers, systemSecrets, passwords, clock);
     }
     @Bean public TeacherSeedServiceImpl teacherSeedService(ITeacherAccountRepository teachers, IPasswordPort passwords, Clock clock) {
         return new TeacherSeedServiceImpl(teachers, passwords, clock);

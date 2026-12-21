@@ -19,6 +19,7 @@ export const CompactEnabled: Story = {
       soundEnabled: true,
       celebrationEnabled: true,
       rewardKind: 'LEAF',
+      language: 'en',
     },
   },
 };

@@ -64,9 +64,7 @@ export function DetailContent({
       <section className="panel detail-receipt" aria-label="Confirmed practice summary">
         <div>
           <h2>{stateLabels[detail.receipt.state]}</h2>
-          <p>
-            {activity?.title ?? detail.activityId} · Version {detail.activityVersion}
-          </p>
+          <p>{activity?.title ?? detail.activityId}</p>
           <p>
             Participation reward:{' '}
             {detail.receipt.rewardKind
@@ -75,7 +73,7 @@ export function DetailContent({
           </p>
         </div>
         <div>
-          <strong>Occurred · device time (UTC+8)</strong>
+          <strong>Completed</strong>
           <p>{formatTime(detail.occurredAt)}</p>
           {Date.parse(detail.occurredAt) > Date.parse(detail.receipt.receivedAt) && (
             <p className="clock-warning">
@@ -84,7 +82,7 @@ export function DetailContent({
           )}
         </div>
         <div>
-          <strong>Received · service time (UTC+8)</strong>
+          <strong>Confirmed</strong>
           <p>{formatTime(detail.receipt.receivedAt)}</p>
         </div>
         <div>
@@ -137,20 +135,12 @@ export function DetailContent({
         <Panel title="Frozen learning supports">
           <SettingsSummary settings={detail.settings} variant="compact" />
         </Panel>
-        <Panel title="Provenance">
-          <p>Service-confirmed practice · frozen learning materials</p>
-          <p>Adult assistance: Unknown</p>
+        <Panel title="Session details">
+          <p>Confirmed practice record</p>
           <p>
-            Teaching session:{' '}
-            {
-              {
-                CLOSED: 'Closed',
-                ACTIVE: 'Active',
-                PREPARED: 'Prepared',
-              }[detail.context.status]
-            }
+            Teaching session: {sessionStatusLabels[detail.context.status]} · Session{' '}
+            {detail.receipt.contextId.slice(0, 8)}
           </p>
-          <p className="muted">Original device and session IDs are in the evidence disclosure.</p>
         </Panel>
       </div>
       {evidence && (
@@ -229,12 +219,12 @@ export function DetailContent({
 export function AttemptDetail({
   attemptId,
   returnTo,
-  drawer,
+  quickView,
   onClose,
 }: {
   attemptId: string;
   returnTo?: string;
-  drawer?: boolean;
+  quickView?: boolean;
   onClose?: () => void;
 }) {
   const result = useQuery('detail:' + attemptId, () => api.attempt(attemptId));
@@ -252,12 +242,22 @@ export function AttemptDetail({
         </Notice>
       )}
       {result.data &&
-        (drawer ? <QuickContent detail={result.data} /> : <DetailContent detail={result.data} />)}
+        (quickView ? (
+          <QuickContent detail={result.data} />
+        ) : (
+          <DetailContent detail={result.data} />
+        ))}
     </>
   );
-  if (drawer && onClose)
+  if (quickView && onClose)
     return (
-      <Dialog drawer title="Practice quick view" surfaceId="S-12" onClose={onClose}>
+      <Dialog
+        size="wide"
+        initialFocus="heading"
+        title="Practice quick view"
+        surfaceId="S-12"
+        onClose={onClose}
+      >
         <div className="detail-quick-body" role="region" aria-label="Practice details" tabIndex={0}>
           {content}
         </div>
@@ -316,48 +316,88 @@ export function progressReturnTarget(source?: string, studentId?: string) {
     return fallback;
   }
 }
-function QuickContent({ detail }: { detail: DTO['AttemptDetail'] }) {
+export function QuickContent({ detail }: { detail: DTO['AttemptDetail'] }) {
   const activity = detail.bundle.activities.find(
     (entry) => entry.id === detail.activityId && entry.version === detail.activityVersion,
   );
   const count = detail.receipt.counts;
+  const stateTone = {
+    completed: 'badge success',
+    finished_with_skips: 'badge warning',
+    ended_early: 'badge outcome-unfinished',
+  }[detail.receipt.state];
   return (
     <div className="stack detail-quick-summary">
-      <div>
-        <h3>
-          {activity?.title ?? 'Practice'} · Version {detail.activityVersion}
-        </h3>
-        <p className="badge">{stateLabels[detail.receipt.state]}</p>
-      </div>
-      <dl>
-        <dt>Occurred · device time (UTC+8)</dt>
-        <dd>{formatTime(detail.occurredAt)}</dd>
+      <div className="quick-view-hero">
+        <div className="quick-view-title-row">
+          <h3>{activity?.title ?? 'Practice'}</h3>
+          <div className="quick-view-badges">
+            <span className={stateTone}>{stateLabels[detail.receipt.state]}</span>
+            {detail.receipt.rewardKind && (
+              <span className="badge">
+                {detail.receipt.rewardKind === 'STAR' ? 'Star earned' : 'Leaf earned'}
+              </span>
+            )}
+          </div>
+        </div>
+        <dl className="quick-view-meta">
+          <div>
+            <dt>Completed</dt>
+            <dd>{formatTime(detail.occurredAt)}</dd>
+          </div>
+          <div>
+            <dt>Confirmed</dt>
+            <dd>{formatTime(detail.receipt.receivedAt)}</dd>
+          </div>
+          <div>
+            <dt>Active time</dt>
+            <dd>{(detail.activeMs / 1000).toFixed(1)}s</dd>
+          </div>
+        </dl>
         {Date.parse(detail.occurredAt) > Date.parse(detail.receipt.receivedAt) && (
-          <dd className="clock-warning">
-            Device clock may be inaccurate. Original times are kept.
-          </dd>
+          <p className="clock-warning">Device clock may be inaccurate. Original times are kept.</p>
         )}
-        <dt>Received · service time (UTC+8)</dt>
-        <dd>{formatTime(detail.receipt.receivedAt)}</dd>
-      </dl>
-      <section>
-        <h3>Question outcomes</h3>
-        <p>
-          {count.resolvedItems} resolved / {count.plannedItems} planned · {count.skippedItems}{' '}
-          skipped · {count.unfinishedItems} unfinished · {count.unattemptedItems} unstarted
-        </p>
-        <p>
-          {count.hintedItems} with help · {count.demonstratedItems} with an example ·{' '}
-          {count.replayCount} replays
-        </p>
+      </div>
+      <section className="quick-view-section" aria-label="Question outcomes">
+        <div className="quick-view-stats">
+          <div className="quick-stat-pill">
+            <span>Resolved</span>
+            <strong>
+              {count.resolvedItems} / {count.plannedItems}
+            </strong>
+          </div>
+          <div className="quick-stat-pill">
+            <span>Skipped</span>
+            <strong>{count.skippedItems}</strong>
+          </div>
+          <div className="quick-stat-pill">
+            <span>With help</span>
+            <strong>{count.hintedItems + count.demonstratedItems}</strong>
+          </div>
+          <div className="quick-stat-pill">
+            <span>Replays</span>
+            <strong>{count.replayCount}</strong>
+          </div>
+        </div>
+        <ol className="quick-view-items">
+          {detail.items.map((item, index) => (
+            <li key={item.itemId}>
+              <span className="quick-view-item-label">
+                <span className="step-number">{index + 1}</span>
+                <span>
+                  {activity?.items.find((frozenItem) => frozenItem.id === item.itemId)
+                    ?.instruction ?? item.itemId}
+                </span>
+              </span>
+              <span className={outcomeClasses[item.outcome]}>{outcomeLabels[item.outcome]}</span>
+            </li>
+          ))}
+        </ol>
       </section>
-      <section>
-        <h3>Frozen learning supports</h3>
+      <section className="quick-view-section">
+        <h4>Learning supports</h4>
         <SettingsSummary settings={detail.settings} variant="compact" />
       </section>
-      <p className="muted">
-        Confirmed practice. Full detail contains each question and the original evidence.
-      </p>
     </div>
   );
 }

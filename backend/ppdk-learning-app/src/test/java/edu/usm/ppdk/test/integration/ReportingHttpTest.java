@@ -68,8 +68,8 @@ class ReportingHttpTest {
     @Test void emptyOwnedStudentHasNullRatesUnknownsAndEmptyPagesWithoutLearningWrites() throws Exception {
         var owner=login(usernameA);String student=create(owner,"Empty Report"),before=fingerprint(student);
         var response=owner.send("GET","/students/"+student+"/summary",null,null,false);assertEquals(200,response.statusCode());var result=body(response);summaryShape(result);assertEquals(zero(),result.get("counts"));
-        for(String key:List.of("completionRate","firstCorrectRate","responseCoverage","resolutionRate","latestReceivedAt","from","to"))assertNull(result.get(key));
-        for(String key:List.of("completedCount","finishedWithSkipsCount","endedEarlyCount","rewardCount"))assertEquals(0,result.get(key));
+        for(String key:List.of("completionRate","firstCorrectRate","responseCoverage","resolutionRate","sessionCompletionRate","latestReceivedAt","from","to"))assertNull(result.get(key));
+        for(String key:List.of("completedCount","finishedWithSkipsCount","endedEarlyCount","rewardCount","plannedActivityCount","completedActivityCount","unstartedActivityCount"))assertEquals(0,result.get(key));
         assertEquals(student,result.get("studentId"));assertNotNull(Instant.parse((String)result.get("generatedAt")));
         for(String query:List.of("","?page=3&pageSize=50","?page=2147483647&pageSize=50")){var page=page(owner,student,query);assertEquals(0,page.get("total"));assertEquals(List.of(),page.get("items"));}
         assertEquals(before,fingerprint(student));
@@ -80,7 +80,7 @@ class ReportingHttpTest {
         var owner=login(usernameA);String before=fingerprint(f.student);var result=summary(owner,f.student,"");summaryShape(result);assertEquals(allCounts(),result.get("counts"));assertStates(result,3,1,3,3);ratio(result,"completionRate","0.428571");ratio(result,"firstCorrectRate","0.800000");ratio(result,"responseCoverage","0.483871");ratio(result,"resolutionRate","0.483871");
         var page=page(owner,f.student,"");assertEquals(7,page.get("total"));var items=(List<?>)page.get("items");assertEquals(7,items.size());var ids=items.stream().map(x->(String)((Map<?,?>)x).get("attemptId")).toList();assertEquals(expected.keySet().stream().sorted(Comparator.reverseOrder()).toList(),ids);
         Instant latest=null;
-        for(Object value:items){var item=(Map<?,?>)value;String id=(String)item.get("attemptId");assertEquals(expected.get(id).get("counts"),item.get("counts"));assertEquals(expected.get(id).get("state"),item.get("state"));assertEquals(Instant.parse((String)originals.get(id).get("endedAt")),Instant.parse((String)item.get("occurredAt")));var detailResponse=owner.send("GET","/attempts/"+id,null,null,false);assertEquals(200,detailResponse.statusCode());var detail=body(detailResponse);assertEquals(originals.get(id),detail.get("evidence"));assertEquals(f.bundle,detail.get("bundle"));assertEquals(item.get("counts"),((Map<?,?>)detail.get("receipt")).get("counts"));var received=Instant.parse((String)item.get("receivedAt"));if(latest==null || received.isAfter(latest))latest=received;}
+        for(Object value:items){var item=(Map<?,?>)value;String id=(String)item.get("attemptId");assertEquals(f.context,item.get("contextId"));assertEquals(expected.get(id).get("counts"),item.get("counts"));assertEquals(expected.get(id).get("state"),item.get("state"));assertEquals(Instant.parse((String)originals.get(id).get("endedAt")),Instant.parse((String)item.get("occurredAt")));var detailResponse=owner.send("GET","/attempts/"+id,null,null,false);assertEquals(200,detailResponse.statusCode());var detail=body(detailResponse);assertEquals(originals.get(id),detail.get("evidence"));assertEquals(f.bundle,detail.get("bundle"));assertEquals(item.get("counts"),((Map<?,?>)detail.get("receipt")).get("counts"));var received=Instant.parse((String)item.get("receivedAt"));if(latest==null || received.isAfter(latest))latest=received;}
         assertEquals(latest,Instant.parse((String)result.get("latestReceivedAt")));assertEquals(before,fingerprint(f.student));
     }
     @Test void activityFilterAndArchivedHistoryIgnoreCurrentPlanAndPreserveDemoDenominator() throws Exception {
@@ -117,7 +117,7 @@ class ReportingHttpTest {
     }
     @Test void permissionsMalformedQueriesAndInvalidFiltersDoNotTouchDeniedSessionOrLearningRows() throws Exception {
         var f=activated();upload(f.learner,sample(1,f));var owner=login(usernameA);var other=login(usernameB);String hash=credentials.hash(owner.cookie.split("=",2)[1]),session=text("SELECT md5(to_jsonb(s)::text) FROM browser_session s WHERE credential_hash='"+hash+"'"),before=fingerprint(f.student);
-        for(String suffix:List.of("/summary","/attempts")){String path="/students/"+f.student+suffix;code(401,"AUTH_REQUIRED",new State().send("GET",path,null,null,false));code(403,"ROLE_FORBIDDEN",f.learner.send("GET",path,null,null,false));code(404,"RESOURCE_NOT_FOUND",other.send("GET",path,null,null,false));code(404,"RESOURCE_NOT_FOUND",owner.send("GET","/students/"+UUID.randomUUID()+suffix,null,null,false));
+        for(String suffix:List.of("/summary","/attempts","/contexts")){String path="/students/"+f.student+suffix;code(401,"AUTH_REQUIRED",new State().send("GET",path,null,null,false));code(403,"ROLE_FORBIDDEN",f.learner.send("GET",path,null,null,false));code(404,"RESOURCE_NOT_FOUND",other.send("GET",path,null,null,false));code(404,"RESOURCE_NOT_FOUND",owner.send("GET","/students/"+UUID.randomUUID()+suffix,null,null,false));
             for(String value:List.of("2026-10-15T00:00:05","2026-02-29T00:00:00Z","2026-10-15T00:00:05+24:00","2026-10-15T00:00:05+00:60","9999-12-31T23:59:59-00:01"," 2026-10-15T00:00:05Z","2026-10-15T00:00:05.0000000001Z"))code(422,"VALIDATION_FAILED",owner.send("GET",path+"?from="+encode(value),null,null,false));
             for(String query:List.of(range("2026-10-15T00:00:05Z","2026-10-15T00:00:05Z"),range("2026-10-16T00:00:05Z","2026-10-15T00:00:05Z"),"?activityId=","?activityId=UPPER","?activityId=invalid_slug"))code(422,"VALIDATION_FAILED",owner.send("GET",path+query,null,null,false));
             for(String query:List.of("?unknown=1","?activityId=object-recognition&activityId=daily-sequences","?from=a&from=b"))code(400,"MALFORMED_REQUEST",owner.send("GET",path+query,null,null,false));
@@ -145,11 +145,61 @@ class ReportingHttpTest {
         finally{org.mockito.Mockito.reset(validation);}
     }
     @Test void v5ReplacesBothExistingIndexDefinitionsAndSqlProjectionAlsoEnforcesOwner() throws Exception {
-        var f=activated();upload(f.learner,sample(1,f));assertEquals(1,scalar("SELECT count(*) FROM flyway_schema_history WHERE version='5' AND success"));assertEquals(2,scalar("SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND tablename='attempt' AND indexname IN ('attempt_student_ended_idx','attempt_student_activity_ended_idx')"));
-        assertTrue(text("SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND indexname='attempt_student_ended_idx'").contains("INCLUDE (activity_id, activity_version, state, received_at, active_ms, counts_json)"));assertTrue(text("SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND indexname='attempt_student_activity_ended_idx'").contains("INCLUDE (activity_version, state, received_at, active_ms, counts_json)"));
+        var f=activated();upload(f.learner,sample(1,f));assertEquals(1,scalar("SELECT count(*) FROM flyway_schema_history WHERE version='5' AND success"));assertEquals(1,scalar("SELECT count(*) FROM flyway_schema_history WHERE version='8' AND success"));assertEquals(3,scalar("SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND tablename='attempt' AND indexname IN ('attempt_student_ended_idx','attempt_student_activity_ended_idx','attempt_context_activity_idx')"));
+        assertTrue(text("SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND indexname='attempt_student_ended_idx'").contains("INCLUDE (activity_id, activity_version, state, received_at, active_ms, counts_json, context_id)"));assertTrue(text("SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND indexname='attempt_student_activity_ended_idx'").contains("INCLUDE (activity_version, state, received_at, active_ms, counts_json, context_id)"));
         assertEquals(3,scalar("SELECT indnkeyatts FROM pg_index WHERE indexrelid='attempt_student_ended_idx'::regclass"));assertEquals(4,scalar("SELECT indnkeyatts FROM pg_index WHERE indexrelid='attempt_student_activity_ended_idx'::regclass"));
-        probe.reset();var denied=progress.summary(teacherB.toString(),f.student,null,null,null);assertEquals(zero(),json.readValue(denied.countsJson(),Map.class));assertEquals(0,progress.list(teacherB.toString(),f.student,null,null,null,20,0).total());assertEquals(1,probe.calls("summary"));assertEquals(1,probe.calls("list"));
-        try(var c=database.getConnection()){c.setAutoCommit(false);try(var s=c.createStatement()){s.execute("SET LOCAL enable_seqscan=false");s.execute("SET LOCAL enable_bitmapscan=false");for(boolean activity:List.of(false,true)){String query="EXPLAIN(COSTS OFF) SELECT id,ended_at,activity_id,activity_version,state,received_at,active_ms,counts_json FROM attempt WHERE student_id='"+f.student+"'::uuid"+(activity?" AND activity_id='object-recognition'":"")+" ORDER BY ended_at DESC,id DESC";String plan="";try(var r=s.executeQuery(query)){while(r.next())plan+=r.getString(1)+"\n";}assertTrue(plan.contains("Index Only Scan"),"Covering projection must be index-only eligible; this forced eligibility probe is not a production performance benchmark");}}finally{c.rollback();}}
+        probe.reset();var denied=progress.summary(teacherB.toString(),f.student,null,null,null);assertEquals(zero(),json.readValue(denied.countsJson(),Map.class));assertEquals(0,progress.list(teacherB.toString(),f.student,null,null,null,20,0).total());assertEquals(0,progress.listContexts(teacherB.toString(),f.student,null,null,null,20,0).total());assertEquals(1,probe.calls("summary"));assertEquals(1,probe.calls("list"));assertEquals(1,probe.calls("listContexts"));
+        try(var c=database.getConnection()){c.setAutoCommit(false);try(var s=c.createStatement()){s.execute("SET LOCAL enable_seqscan=false");s.execute("SET LOCAL enable_bitmapscan=false");for(boolean activity:List.of(false,true)){String query="EXPLAIN(COSTS OFF) SELECT id,context_id,ended_at,activity_id,activity_version,state,received_at,active_ms,counts_json FROM attempt WHERE student_id='"+f.student+"'::uuid"+(activity?" AND activity_id='object-recognition'":"")+" ORDER BY ended_at DESC,id DESC";String plan="";try(var r=s.executeQuery(query)){while(r.next())plan+=r.getString(1)+"\n";}assertTrue(plan.contains("Index Only Scan"),"Covering projection must be index-only eligible; this forced eligibility probe is not a production performance benchmark");}}finally{c.rollback();}}
+    }
+
+    @Test void closedPlannedSessionOneOfThreeReportsThirtyThreePercentAndContextHistoryMatchesEverySlot() throws Exception {
+        var owner=login(usernameA);String student=create(owner,"Planned Session Demo");
+        var plan=body(owner.send("PUT","/students/"+student+"/plan",json.writeValueAsString(Map.of("entries",List.of(
+                Map.of("activityId","object-recognition","activityVersion",1),
+                Map.of("activityId","quantity-one-five","activityVersion",1),
+                Map.of("activityId","daily-sequences","activityVersion",1)))),"\"0\"",true));
+        String revision=(String)plan.get("revisionId"),ctx1=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();
+        var prep1=owner.send("POST","/learning-contexts",json.writeValueAsString(Map.of("contextId",ctx1,"studentId",student,"planRevisionId",revision,"expectedProfileVersion",1,"deviceId",device)),null,true);assertEquals(201,prep1.statusCode());
+        String digest1=(String)body(prep1).get("bundleDigest");
+        String preparedOnly=UUID.randomUUID().toString();
+        assertEquals(201,owner.send("POST","/learning-contexts",json.writeValueAsString(Map.of("contextId",preparedOnly,"studentId",student,"planRevisionId",revision,"expectedProfileVersion",1,"deviceId",device)),null,true).statusCode());
+        var learner=login(usernameA);
+        assertEquals(200,learner.send("POST","/learning-contexts/"+ctx1+"/activate",json.writeValueAsString(Map.of("bundleDigest",digest1)),null,true).statusCode());
+        learner.csrf=(String)body(learner.send("GET","/auth/csrf",null,null,false)).get("token");
+        var completedPayload=sample(1,new Fixture(learner,student,ctx1,device,digest1,Map.of()));
+        upload(learner,completedPayload);
+        var whileActive=summary(owner,student,"");
+        assertEquals(0,whileActive.get("plannedActivityCount"));assertNull(whileActive.get("sessionCompletionRate"));ratio(whileActive,"completionRate","1.000000");
+        assertEquals(200,owner.send("POST","/learning-contexts/"+ctx1+"/close",null,null,true).statusCode());
+        probe.reset();
+        var afterClose=summary(owner,student,"");
+        assertEquals(1,probe.calls("summary"));
+        summaryShape(afterClose);
+        assertEquals(3,afterClose.get("plannedActivityCount"));
+        assertEquals(1,afterClose.get("completedActivityCount"));
+        assertEquals(2,afterClose.get("unstartedActivityCount"));
+        ratio(afterClose,"sessionCompletionRate","0.333333");
+        ratio(afterClose,"completionRate","0.333333");
+        var filteredCompleted=summary(owner,student,"?activityId=object-recognition");
+        assertEquals(1,filteredCompleted.get("plannedActivityCount"));assertEquals(1,filteredCompleted.get("completedActivityCount"));assertEquals(0,filteredCompleted.get("unstartedActivityCount"));ratio(filteredCompleted,"completionRate","1.000000");
+        var filteredUnstarted=summary(owner,student,"?activityId=quantity-one-five");
+        assertEquals(1,filteredUnstarted.get("plannedActivityCount"));assertEquals(0,filteredUnstarted.get("completedActivityCount"));assertEquals(1,filteredUnstarted.get("unstartedActivityCount"));ratio(filteredUnstarted,"completionRate","0.000000");
+        probe.reset();
+        var ctxResp=owner.send("GET","/students/"+student+"/contexts",null,null,false);
+        assertEquals(200,ctxResp.statusCode(),ctxResp.body());
+        assertEquals(1,probe.calls("listContexts"));
+        var ctxPage=body(ctxResp);
+        assertEquals(Set.of("items","page","pageSize","total"),ctxPage.keySet());
+        assertEquals(1,ctxPage.get("total"));
+        var items=(List<?>)ctxPage.get("items");assertEquals(1,items.size());
+        var item=(Map<?,?>)items.getFirst();
+        assertEquals(ctx1,item.get("contextId"));assertEquals("CLOSED",item.get("status"));assertEquals(revision,item.get("planRevisionId"));
+        assertEquals("en",item.get("language"));assertNotNull(item.get("activatedAt"));assertNotNull(item.get("closedAt"));
+        assertEquals(3,item.get("plannedActivityCount"));assertEquals(1,item.get("completedActivityCount"));assertEquals(2,item.get("unstartedActivityCount"));
+        var slots=(List<?>)item.get("activities");assertEquals(3,slots.size());
+        var s1=(Map<?,?>)slots.get(0);assertEquals(1,s1.get("position"));assertEquals("object-recognition",s1.get("activityId"));assertEquals("completed",s1.get("status"));assertEquals(completedPayload.get("attemptId"),s1.get("attemptId"));assertNotNull(s1.get("occurredAt"));
+        var s2=(Map<?,?>)slots.get(1);assertEquals(2,s2.get("position"));assertEquals("quantity-one-five",s2.get("activityId"));assertEquals("unstarted",s2.get("status"));assertNull(s2.get("attemptId"));assertNull(s2.get("occurredAt"));
+        var s3=(Map<?,?>)slots.get(2);assertEquals(3,s3.get("position"));assertEquals("daily-sequences",s3.get("activityId"));assertEquals("unstarted",s3.get("status"));assertNull(s3.get("attemptId"));assertNull(s3.get("occurredAt"));
     }
 
     @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods=false)
@@ -175,7 +225,7 @@ class ReportingHttpTest {
     private Map<?,?> upload(State state,Map<String,Object> p) throws Exception{var r=state.send("PUT","/attempts/"+p.get("attemptId"),json.writeValueAsString(p),null,true);assertEquals(201,r.statusCode());return body(r);}
     private Map<?,?> summary(State s,String student,String query) throws Exception {var r=s.send("GET","/students/"+student+"/summary"+query,null,null,false);assertEquals(200,r.statusCode(),r.body());return body(r);}
     private Map<?,?> page(State s,String student,String query) throws Exception {var r=s.send("GET","/students/"+student+"/attempts"+query,null,null,false);assertEquals(200,r.statusCode(),r.body());var p=body(r);assertEquals(Set.of("items","page","pageSize","total"),p.keySet());return p;}
-    private void summaryShape(Map<?,?> p){assertEquals(Set.of("studentId","generatedAt","latestReceivedAt","from","to","counts","completedCount","finishedWithSkipsCount","endedEarlyCount","rewardCount","completionRate","firstCorrectRate","responseCoverage","resolutionRate","adultAssistance","otherDeviceSyncState"),p.keySet());assertEquals("UNKNOWN",p.get("adultAssistance"));assertEquals("UNKNOWN",p.get("otherDeviceSyncState"));}
+    private void summaryShape(Map<?,?> p){assertEquals(Set.of("studentId","generatedAt","latestReceivedAt","from","to","counts","completedCount","finishedWithSkipsCount","endedEarlyCount","rewardCount","completionRate","firstCorrectRate","responseCoverage","resolutionRate","adultAssistance","otherDeviceSyncState","plannedActivityCount","completedActivityCount","unstartedActivityCount","sessionCompletionRate"),p.keySet());assertEquals("UNKNOWN",p.get("adultAssistance"));assertEquals("UNKNOWN",p.get("otherDeviceSyncState"));}
     private void assertStates(Map<?,?> p,int complete,int skip,int early,int reward){assertEquals(complete,p.get("completedCount"));assertEquals(skip,p.get("finishedWithSkipsCount"));assertEquals(early,p.get("endedEarlyCount"));assertEquals(reward,p.get("rewardCount"));}
     private void ratio(Map<?,?> p,String key,String expected){assertEquals(0,new java.math.BigDecimal(expected).compareTo(new java.math.BigDecimal(p.get(key).toString())));}
     private Map<?,?> withoutGenerated(Map<?,?> p){var copy=new LinkedHashMap<Object,Object>(p);copy.remove("generatedAt");return copy;}

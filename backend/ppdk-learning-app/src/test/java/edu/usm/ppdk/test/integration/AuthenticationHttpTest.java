@@ -78,7 +78,8 @@ class AuthenticationHttpTest {
         var login = state.send("POST", "/auth/login", loginBody(usernameA, password), true, null);
         assertEquals(200, login.statusCode()); assertFalse(state.cookie.equals(oldCookie));
         assertEquals("TEACHER", body(login).get("mode")); assertEquals(teacherA.toString(), body(login).get("teacherId"));
-        assertEquals(Set.of("mode", "teacherId", "expiresAt"), body(login).keySet());
+        assertEquals(usernameA, body(login).get("username")); assertEquals(usernameA, body(login).get("displayName"));
+        assertEquals(Set.of("mode", "teacherId", "username", "displayName", "expiresAt"), body(login).keySet());
         assertCookie(login); assertEquals("no-store", login.headers().firstValue("Cache-Control").orElseThrow());
         var previous = new State(); previous.cookie = oldCookie;
         assertEquals("ANONYMOUS", body(previous.send("GET", "/auth/session", null, false, null)).get("mode"));

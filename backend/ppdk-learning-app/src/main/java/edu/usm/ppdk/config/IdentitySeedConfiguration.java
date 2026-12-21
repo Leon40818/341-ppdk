@@ -2,6 +2,8 @@ package edu.usm.ppdk.config;
 
 import edu.usm.ppdk.api.dto.TeacherSeedRequestDTO;
 import edu.usm.ppdk.cases.identity.IIdentitySeedCase;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -10,15 +12,55 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.json.JsonMapper;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 显式命令开关才读取演示密码；普通启动/测试不会自动加载秘密或业务种子。 */
+/** 显式命令开关才读取演示密码；注册系统密钥按配置在缺失时幂等补种且绝不输出明文/哈希。 */
 @Configuration(proxyBeanMethods = false)
 @Profile("db")
 public class IdentitySeedConfiguration {
+    private static final Logger LOG = LoggerFactory.getLogger(IdentitySeedConfiguration.class);
+
+    @Bean
+    @org.springframework.core.annotation.Order(5)
+    public ApplicationRunner registrationSecretSeed(IIdentitySeedCase seeds, Environment environment) {
+        return arguments -> {
+            String rawSecret = resolveRegistrationSecret(environment);
+            if (rawSecret == null) {
+                return;
+            }
+            boolean seeded = seeds.seedRegistrationSecretIfAbsent(rawSecret);
+            if (seeded) {
+                LOG.info("Seeded missing system_secret entry name=TEACHER_REGISTRATION_KEY");
+            }
+        };
+    }
+
+    private static String resolveRegistrationSecret(Environment environment) throws Exception {
+        String direct = environment.getProperty("ppdk.security.registration-key");
+        if (direct != null && !direct.isBlank()) {
+            return direct.strip();
+        }
+        String file = environment.getProperty("ppdk.security.registration-key-file");
+        if (file != null && !file.isBlank()) {
+            Path path = Path.of(file.strip());
+            if (Files.isRegularFile(path)) {
+                String content = Files.readString(path, StandardCharsets.UTF_8).strip();
+                if (!content.isEmpty()) {
+                    return content;
+                }
+            } else {
+                LOG.warn("Configured ppdk.security.registration-key-file does not exist");
+            }
+        }
+        return null;
+    }
+
     @Bean
     @ConditionalOnProperty(name = "ppdk.seed.identity", havingValue = "true")
     @org.springframework.core.annotation.Order(10)

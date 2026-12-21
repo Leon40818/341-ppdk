@@ -27,6 +27,9 @@ server:
       remote-ip-header: X-Forwarded-For
       protocol-header: X-Forwarded-Proto
 ppdk:
+  security:
+    registration-key: ${PPDK_REGISTRATION_KEY:}
+    registration-key-file: ${PPDK_REGISTRATION_KEY_FILE:}
   rate-limit:
     attempt-upload:
       max-requests: 120
@@ -35,6 +38,10 @@ ppdk:
     anonymous-csrf:
       max-requests: 60
       window-seconds: 60
+      max-keys: 10000
+    register:
+      max-requests: 10
+      window-seconds: 300
       max-keys: 10000
   session-cleanup:
     enabled: true

@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SchemaMigrationPathsTest {
     @Autowired DataSource current;
     final JsonMapper json=JsonMapper.builder().build();final List<Map<String,Object>> paths=new ArrayList<>();
-    final Set<String> business=Set.of("teacher","student_profile","browser_session","activity_version","learning_plan","plan_revision","plan_entry","learning_context","attempt","item_result","reward_grant");
+    final Set<String> business=Set.of("teacher","system_secret","student_profile","browser_session","activity_version","activity_localization","learning_plan","plan_revision","plan_entry","learning_context","attempt","item_result","reward_grant");
     @AfterAll void retain() throws Exception {Files.writeString(Path.of("target/b16-migration-results.json"),json.writeValueAsString(Map.of("paths",paths,"limits",List.of("Owned IT parent role only; new physical database and schema paths use actual identical Flyway resources/driver.","Sentinel table demonstrates V1 upgrade preserves unrelated schema data; V1 contains no business tables.","Owned uniquelynamed test databases/schemas retained without cleanup; original IT public data/history untouched."))));}
     @Test void actualFreshSchemaMigratesAllSevenVersionsAndConstraints() throws Exception {path(false,false);}
     @Test void actualV1SchemaUpgradePreservesSentinelAndIsIdempotent() throws Exception {path(true,false);}
@@ -217,7 +217,7 @@ class SchemaMigrationPathsTest {
         }
         String attemptsBefore=preservedAttemptMaterial(isolated);
         String closedBefore=scalar(isolated,"SELECT md5(to_jsonb(c)::text) FROM learning_context c WHERE id='"+ctxClosed+"'::uuid");
-        var migration=flyway(isolated,schema,null);assertEquals(1,migrate(migration));
+        var migration=flyway(isolated,schema,"7");assertEquals(1,migrate(migration));
         assertEquals(historyBefore,history(isolated).subList(0,6));
         assertEquals(attemptsBefore,preservedAttemptMaterial(isolated));
         assertEquals(closedBefore,scalar(isolated,"SELECT md5(to_jsonb(c)::text) FROM learning_context c WHERE id='"+ctxClosed+"'::uuid"));
@@ -233,6 +233,80 @@ class SchemaMigrationPathsTest {
         assertEquals(0,migrate(migration));
         assertEquals(parentHistory,history(current));assertEquals(parentStructure,structure(current,"public"));
         paths.add(Map.of("status","passed","mode","populated-v6-to-v7","schema",schema,"versions",versions(isolated),"preservation","activity_version + PREPARED/ACTIVE bundles updated with exact canonical digests; CLOSED context and attempt/item/reward untouched"));
+    }
+
+    @Test void v7ToV8PreservesClosedLegacyFourKeyBundlesAndRetiresMalayPack() throws Exception {
+        try(var c=current.getConnection()) {assertEquals("ppdk_learning_it",c.getCatalog());assertEquals("ppdk_it",c.getMetaData().getUserName());}
+        String schema="v8_bilingual_"+UUID.randomUUID().toString().replace("-","");
+        var parentHistory=history(current);String parentStructure=structure(current,"public");
+        try(var c=current.getConnection();var statement=c.createStatement()){statement.execute("CREATE SCHEMA "+schema);}
+        DataSource isolated=new SchemaSource("ppdk_learning_it",schema);
+        assertEquals(7,migrate(flyway(isolated,schema,"7")));
+        var historyBefore=history(isolated);
+        var loader=getClass().getClassLoader();
+        var codec=new edu.usm.ppdk.infrastructure.adapter.port.ActivityDefinitionCodec();
+        var verifier=new edu.usm.ppdk.infrastructure.adapter.port.ContentResourceVerifier(loader);
+        var bundles=new edu.usm.ppdk.infrastructure.adapter.port.LearningBundlePort(codec,verifier);
+        Map<?,?> seed;
+        try(var input=loader.getResourceAsStream("seed/activities.json")){seed=json.readValue(input,Map.class);}
+        var activitiesList=(List<?>)seed.get("activities");
+        var enAct=codec.read(json.writeValueAsString(activitiesList.get(0)));
+        var retiredAct=codec.read(json.writeValueAsString(activitiesList.get(5)));
+        assertEquals("asas-komunikasi-ms",retiredAct.key().id());
+        UUID demoA=UUID.randomUUID(),demoB=UUID.randomUUID(),customTeacher=UUID.randomUUID(),
+                student=UUID.randomUUID(),plan=UUID.randomUUID(),revision=UUID.randomUUID(),
+                ctxClosed=UUID.randomUUID(),device=UUID.randomUUID(),attempt=UUID.randomUUID();
+        var settings=new edu.usm.ppdk.domain.identity.model.valobj.SupportSettingsVO(3,false,true,edu.usm.ppdk.domain.identity.model.valobj.RewardKindVO.STAR,"en");
+        var profile=new edu.usm.ppdk.domain.identity.model.valobj.OwnedStudentSnapshotVO(new edu.usm.ppdk.types.common.StudentId(student),new edu.usm.ppdk.types.common.TeacherId(demoA),"V8 Closed Student",edu.usm.ppdk.domain.identity.model.valobj.AvatarKeyVO.AVATAR_1,settings,false,1);
+        var prepClosed=new edu.usm.ppdk.domain.learning.model.entity.PrepareContextCommandEntity(new edu.usm.ppdk.types.common.ContextId(ctxClosed),profile.id(),revision,1,device);
+        var frozen5=bundles.freeze(prepClosed,profile,new edu.usm.ppdk.domain.curriculum.model.valobj.ExecutablePlanVO(plan,revision,List.of(enAct)));
+        // Construct authentic legacy pre-V8 4-key settings bundle JSON (without "language") and exact 4-key canonical digest
+        @SuppressWarnings("unchecked") Map<String,Object> legacyMap=new TreeMap<>(json.readValue(bundles.write(frozen5),Map.class));
+        @SuppressWarnings("unchecked") Map<String,Object> legacySettings=new TreeMap<>((Map<String,Object>)legacyMap.get("settings"));
+        legacySettings.remove("language");
+        legacyMap.put("settings",legacySettings);
+        legacyMap.remove("bundleDigest");
+        String legacyDigest=edu.usm.ppdk.infrastructure.adapter.port.ActivityDefinitionCodec.sha256(
+                json.writeValueAsString(legacyMap).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        legacyMap.put("bundleDigest",legacyDigest);
+        String legacyBundleJson=json.writeValueAsString(legacyMap);
+        assertNotEquals(frozen5.bundleDigest(),legacyDigest);
+        try(var c=isolated.getConnection()) {
+            update(c,"INSERT INTO teacher(id,username,password_hash,created_at) VALUES(?,'demo-a','migration-not-for-auth',CURRENT_TIMESTAMP)",demoA);
+            update(c,"INSERT INTO teacher(id,username,password_hash,created_at) VALUES(?,'demo-b','migration-not-for-auth',CURRENT_TIMESTAMP)",demoB);
+            update(c,"INSERT INTO teacher(id,username,password_hash,created_at) VALUES(?,?,'migration-not-for-auth',CURRENT_TIMESTAMP)",customTeacher,"custom-"+customTeacher);
+            update(c,"INSERT INTO student_profile(id,owner_teacher_id,alias,avatar_key,option_count,celebration_enabled,reward_kind,version,created_at,updated_at) VALUES(?,?,?,'AVATAR_1',3,true,'STAR',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",student,demoA,"V8 Closed Student");
+            update(c,"INSERT INTO activity_version(activity_id,version,type,schema_version,locale,title,item_count,definition_json,digest,created_at) VALUES(?,1,?,1,?,?,?,?::jsonb,?,CURRENT_TIMESTAMP)",enAct.key().id(),enAct.type(),enAct.locale(),enAct.title(),enAct.itemCount(),codec.write(enAct),enAct.digest());
+            update(c,"INSERT INTO activity_version(activity_id,version,type,schema_version,locale,title,item_count,definition_json,digest,created_at) VALUES(?,1,?,1,?,?,?,?::jsonb,?,CURRENT_TIMESTAMP)",retiredAct.key().id(),retiredAct.type(),retiredAct.locale(),retiredAct.title(),retiredAct.itemCount(),codec.write(retiredAct),retiredAct.digest());
+            update(c,"INSERT INTO learning_plan(id,student_id,version,created_at,updated_at) VALUES(?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",plan,student);
+            update(c,"INSERT INTO plan_revision(id,plan_id,revision_number,created_at) VALUES(?,?,1,CURRENT_TIMESTAMP)",revision,plan);
+            update(c,"UPDATE learning_plan SET version=1,current_revision_id=? WHERE id=?",revision,plan);
+            update(c,"INSERT INTO plan_entry(plan_revision_id,position,activity_id,activity_version) VALUES(?,1,?,1)",revision,enAct.key().id());
+            update(c,"INSERT INTO learning_context(id,owner_teacher_id,student_id,plan_id,plan_revision_id,profile_version,status,device_id,prepare_payload,bundle_json,bundle_digest,created_at,activated_at,closed_at) VALUES(?,?,?,?,?,1,'CLOSED',?,?,?::jsonb,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",ctxClosed,demoA,student,plan,revision,device,bundles.canonicalPrepare(prepClosed),legacyBundleJson,legacyDigest);
+            update(c,"INSERT INTO attempt(id,context_id,student_id,activity_id,activity_version,device_id,payload_version,started_at,ended_at,received_at,active_ms,end_reason,state,canonical_payload,payload_hash,evidence_json,counts_json) VALUES(?,?,?,?,1,?,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,25,'FINISHED','completed',?,?,?::jsonb,?::jsonb)",attempt,ctxClosed,student,enAct.key().id(),device,"immutable v7 attempt","a".repeat(64),"{\"events\":[1]}","{\"correct\":5}");
+            update(c,"INSERT INTO item_result(attempt_id,item_id,position,visited,outcome,first_submitted,first_correct_unassisted,hinted,demonstrated,replay_count,active_ms,evidence_json) VALUES(?,'cup',1,true,'correct_first',true,true,false,false,0,25,'{\"choiceId\":\"c1\"}'::jsonb)",attempt);
+            update(c,"INSERT INTO reward_grant(attempt_id,kind,granted_at) VALUES(?,'STAR',CURRENT_TIMESTAMP)",attempt);
+        }
+        String attemptsBefore=preservedAttemptMaterial(isolated);
+        String closedBefore=scalar(isolated,"SELECT md5(to_jsonb(c)::text) FROM learning_context c WHERE id='"+ctxClosed+"'::uuid");
+        String bundleBefore=scalar(isolated,"SELECT bundle_json::text FROM learning_context WHERE id='"+ctxClosed+"'::uuid");
+        var migration=flyway(isolated,schema,"8");assertEquals(1,migrate(migration));
+        assertEquals(historyBefore,history(isolated).subList(0,7));
+        assertEquals(attemptsBefore,preservedAttemptMaterial(isolated));
+        assertEquals(closedBefore,scalar(isolated,"SELECT md5(to_jsonb(c)::text) FROM learning_context c WHERE id='"+ctxClosed+"'::uuid"));
+        assertEquals(bundleBefore,scalar(isolated,"SELECT bundle_json::text FROM learning_context WHERE id='"+ctxClosed+"'::uuid"));
+        assertEquals("Teacher Demo A",scalar(isolated,"SELECT display_name FROM teacher WHERE id='"+demoA+"'::uuid"));
+        assertEquals("Teacher Demo B",scalar(isolated,"SELECT display_name FROM teacher WHERE id='"+demoB+"'::uuid"));
+        assertEquals("",scalar(isolated,"SELECT display_name FROM teacher WHERE id='"+customTeacher+"'::uuid"));
+        assertEquals("en",scalar(isolated,"SELECT language FROM student_profile WHERE id='"+student+"'::uuid"));
+        assertEquals("ACTIVE",scalar(isolated,"SELECT catalog_status FROM activity_version WHERE activity_id='object-recognition' AND version=1"));
+        assertEquals("RETIRED",scalar(isolated,"SELECT catalog_status FROM activity_version WHERE activity_id='asas-komunikasi-ms' AND version=1"));
+        var readLegacy=bundles.read(scalar(isolated,"SELECT bundle_json::text FROM learning_context WHERE id='"+ctxClosed+"'::uuid"));
+        assertEquals("en",readLegacy.settings().language());
+        assertEquals(legacyDigest,readLegacy.bundleDigest());
+        assertEquals(0,migrate(migration));
+        assertEquals(parentHistory,history(current));assertEquals(parentStructure,structure(current,"public"));
+        paths.add(Map.of("status","passed","mode","populated-v7-to-v8","schema",schema,"versions",versions(isolated),"preservation","CLOSED 4-key bundle_json and attempt/item/reward byte-identical; demo-a/demo-b display_name backfilled; asas-komunikasi-ms@1 RETIRED; LearningBundlePort reads legacy 4-key bundle cleanly"));
     }
     private String rewireDigest(String modernJson, edu.usm.ppdk.domain.curriculum.model.aggregate.ActivityVersionAggregate newer,
                                 edu.usm.ppdk.domain.curriculum.model.aggregate.ActivityVersionAggregate older) {
@@ -273,8 +347,8 @@ class SchemaMigrationPathsTest {
             Object first=flyway(isolated,schema,"1");assertEquals(1,migrate(first));assertEquals(List.of("1"),versions(isolated));assertEquals(Set.of(),tables(isolated));
             try(var c=isolated.getConnection();var s=c.createStatement()){s.execute("CREATE TABLE b16_marker(id integer PRIMARY KEY, value text NOT NULL)");s.execute("INSERT INTO b16_marker VALUES(1,'v1-preserved')");}
         }
-        Object migration=flyway(isolated,schema,null);assertEquals(upgrade?6:7,migrate(migration));invoke(migration,"validate",new Class<?>[]{});
-        assertEquals(List.of("1","2","3","4","5","6","7"),versions(isolated));assertEquals(business,tables(isolated));assertEquals(publicBefore,history(isolated));
+        Object migration=flyway(isolated,schema,null);assertEquals(upgrade?7:8,migrate(migration));invoke(migration,"validate",new Class<?>[]{});
+        assertEquals(List.of("1","2","3","4","5","6","7","8"),versions(isolated));assertEquals(business,tables(isolated));assertEquals(publicBefore,history(isolated));
         var assertions=constraints(isolated,schema);
         String before=fingerprint(isolated);assertEquals(0,migrate(migration));invoke(migration,"validate",new Class<?>[]{});assertEquals(before,fingerprint(isolated));
         if(upgrade)assertEquals("v1-preserved",scalar(isolated,"SELECT value FROM b16_marker WHERE id=1"));
@@ -317,11 +391,18 @@ class SchemaMigrationPathsTest {
                 try(var s=c.prepareStatement(insert)){s.setString(1,"{\"nested\":{\"text\":\"é\"},\"n\":1}");s.setString(2,"a".repeat(64));s.setString(3,time);assertEquals(1,s.executeUpdate());}
                 try(var s=c.createStatement();var r=s.executeQuery("SELECT jsonb_typeof(definition_json),definition_json->'nested'->>'text' FROM activity_version WHERE activity_id='migration-json'")){assertTrue(r.next());assertEquals("object",r.getString(1));assertEquals("é",r.getString(2));}
                 reject(c,"23514","UPDATE activity_version SET definition_json='\"double-encoded\"'::jsonb WHERE activity_id='migration-json'");
-                assertEquals(3,Integer.parseInt(scalar(source,"SELECT count(*) FROM pg_indexes WHERE schemaname=current_schema() AND tablename='attempt'")));
-                assertTrue(scalar(source,"SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='attempt_student_ended_idx'").contains("INCLUDE"));
+                reject(c,"23514","UPDATE teacher SET display_name='   ' WHERE id='"+teacher+"'::uuid");
+                reject(c,"23514","UPDATE student_profile SET language='fr' WHERE id='"+student+"'::uuid");
+                reject(c,"23514","UPDATE activity_version SET catalog_status='DELETED' WHERE activity_id='migration-json'");
+                reject(c,"23514","INSERT INTO system_secret(name,secret_hash,updated_at) VALUES('   ','hash',CURRENT_TIMESTAMP)");
+                reject(c,"23514","INSERT INTO activity_localization(activity_id,version,locale,title,items_json,resources_json,digest,created_at) VALUES('migration-json',1,'fr','Bad','[]'::jsonb,'[]'::jsonb,'"+"a".repeat(64)+"',CURRENT_TIMESTAMP)");
+                reject(c,"23514","INSERT INTO activity_localization(activity_id,version,locale,title,items_json,resources_json,digest,created_at) VALUES('migration-json',1,'ms','Bad','{}'::jsonb,'[]'::jsonb,'"+"a".repeat(64)+"',CURRENT_TIMESTAMP)");
+                assertEquals(4,Integer.parseInt(scalar(source,"SELECT count(*) FROM pg_indexes WHERE schemaname=current_schema() AND tablename='attempt'")));
+                assertTrue(scalar(source,"SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='attempt_student_ended_idx'").contains("context_id"));
+                assertTrue(scalar(source,"SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='attempt_context_activity_idx'").contains("INCLUDE"));
                 assertTrue(scalar(source,"SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='one_active_context_per_student'").contains("WHERE"));
                 c.commit();
-                return List.of("11exactbusinessTables","V1-V7checksumsMatchPublic","UUIDtypedRoundTrip","UnicodeAlias","UTCmillisecondInstant","23514settings","23503ownerFK","23514username","23505teacherPK","JSONBobjectNestedRoundTrip","23514doubleEncodedJSON","V5threeAttemptIndexesAndInclude","ACTIVEpartialUniqueDefinition","repeatMigrateZeroAndDataFingerprintUnchanged");
+                return List.of("13exactbusinessTables","V1-V8checksumsMatchPublic","UUIDtypedRoundTrip","UnicodeAlias","UTCmillisecondInstant","23514settings","23503ownerFK","23514username","23505teacherPK","JSONBobjectNestedRoundTrip","23514doubleEncodedJSON","V8constraintsAndFourAttemptIndexes","ACTIVEpartialUniqueDefinition","repeatMigrateZeroAndDataFingerprintUnchanged");
             } finally {c.rollback();}
         }
     }

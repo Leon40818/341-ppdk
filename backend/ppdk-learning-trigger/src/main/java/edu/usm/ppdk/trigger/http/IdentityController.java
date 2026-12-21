@@ -4,6 +4,7 @@ import edu.usm.ppdk.api.dto.IdentityResultDTO;
 import edu.usm.ppdk.api.dto.LoginRequestDTO;
 import edu.usm.ppdk.api.dto.SessionResponseDTO;
 import edu.usm.ppdk.api.dto.SessionSecurityDTO;
+import edu.usm.ppdk.api.dto.TeacherRegisterRequestDTO;
 import edu.usm.ppdk.cases.identity.IIdentityCase;
 import edu.usm.ppdk.types.exception.BusinessException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,10 +22,13 @@ import java.util.Set;
 public class IdentityController {
     private final IIdentityCase identity;
     private final SlidingWindowRateLimiter anonymousCsrfLimiter;
+    private final SlidingWindowRateLimiter registerLimiter;
     public IdentityController(IIdentityCase identity,
-                              @Qualifier("anonymousCsrfRateLimiter") SlidingWindowRateLimiter anonymousCsrfLimiter) {
+                              @Qualifier("anonymousCsrfRateLimiter") SlidingWindowRateLimiter anonymousCsrfLimiter,
+                              @Qualifier("registerRateLimiter") SlidingWindowRateLimiter registerLimiter) {
         this.identity = identity;
         this.anonymousCsrfLimiter = anonymousCsrfLimiter;
+        this.registerLimiter = registerLimiter;
     }
 
     @GetMapping(value="/csrf", produces="application/json")
@@ -57,6 +61,24 @@ public class IdentityController {
         var result = identity.login(SessionCookies.caller(request), new LoginRequestDTO(username, password), request.getRemoteAddr());
         cookie(response, result); return wire(result.session());
     }
+    @PostMapping(value="/register", produces="application/json")
+    public Map<String, Object> register(HttpServletRequest request, HttpServletResponse response) {
+        HttpInputs.query(request, Set.of());
+        var caller = SessionCookies.caller(request);
+        identity.requireRegisterAllowed(caller);
+        var body = HttpInputs.body(request);
+        HttpInputs.fields(body, Set.of("registrationKey", "username", "password", "displayName"), Set.of(), "$");
+        var dto = new TeacherRegisterRequestDTO(
+                HttpInputs.text(body.get("registrationKey"), "registrationKey"),
+                HttpInputs.text(body.get("username"), "username"),
+                HttpInputs.text(body.get("password"), "password"),
+                HttpInputs.text(body.get("displayName"), "displayName"));
+        String ip = request.getRemoteAddr() == null ? "unknown" : request.getRemoteAddr();
+        var result = identity.register(caller, dto, () -> registerLimiter.acquire("REGISTER:" + ip));
+        cookie(response, result);
+        response.setStatus(201);
+        return wire(result.session());
+    }
     @PostMapping("/logout")
     public void logout(HttpServletRequest request, HttpServletResponse response) {
         if (request.getAttribute(ApiInputFilter.BODY) != null) throw BusinessException.invalid("$", "Logout does not accept a request body");
@@ -75,6 +97,8 @@ public class IdentityController {
     static Map<String, Object> wire(SessionResponseDTO session) {
         var body = new LinkedHashMap<String, Object>(); body.put("mode", session.mode());
         if (session.teacherId() != null) body.put("teacherId", session.teacherId());
+        if (session.username() != null) body.put("username", session.username());
+        if (session.displayName() != null) body.put("displayName", session.displayName());
         if (session.contextId() != null) body.put("contextId", session.contextId());
         if (session.expiresAt() != null) body.put("expiresAt", session.expiresAt());
         return body;

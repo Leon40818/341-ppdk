@@ -16,12 +16,30 @@ function isClosedDetailsDescendant(element: HTMLElement, boundary: HTMLElement):
   return false;
 }
 
+function isTabbableRadio(element: HTMLElement, boundary: HTMLElement): boolean {
+  if (!(element instanceof HTMLInputElement) || element.type !== 'radio' || !element.name)
+    return true;
+  if (element.checked) return true;
+  const group = [
+    ...boundary.querySelectorAll<HTMLInputElement>('input[type="radio"]:not(:disabled)'),
+  ].filter(
+    (radio) =>
+      radio.name === element.name &&
+      radio.getClientRects().length > 0 &&
+      getComputedStyle(radio).visibility !== 'hidden' &&
+      !radio.closest('[hidden],[inert]') &&
+      !isClosedDetailsDescendant(radio, boundary),
+  );
+  if (group.some((radio) => radio.checked)) return false;
+  return group[0] === element;
+}
+
 export function Dialog({
   title,
   children,
   onClose,
-  drawer = false,
-  initialFocus = drawer ? 'heading' : 'safe-action',
+  size = 'default',
+  initialFocus = 'safe-action',
   busy = false,
   surfaceId,
   learner = false,
@@ -31,7 +49,7 @@ export function Dialog({
   title: string;
   children: ReactNode;
   onClose: () => void;
-  drawer?: boolean;
+  size?: 'default' | 'wide';
   initialFocus?: 'heading' | 'safe-action';
   busy?: boolean;
   surfaceId?: string;
@@ -66,7 +84,10 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      className={[drawer && 'drawer', presentation === 'learning-pause' && 'dialog-learning-pause']
+      className={[
+        size === 'wide' && 'dialog-wide',
+        presentation === 'learning-pause' && 'dialog-learning-pause',
+      ]
         .filter(Boolean)
         .join(' ')}
       aria-labelledby={titleId}
@@ -79,25 +100,41 @@ export function Dialog({
         const dialogElement = event.currentTarget;
         const controls = [
           ...dialogElement.querySelectorAll<HTMLElement>(
-            'button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex="0"]',
+            'button:not(:disabled):not([tabindex="-1"]),a[href]:not([tabindex="-1"]),input:not(:disabled):not([tabindex="-1"]),select:not(:disabled):not([tabindex="-1"]),textarea:not(:disabled):not([tabindex="-1"]),summary:not([tabindex="-1"]),[tabindex="0"]',
           ),
         ].filter(
           (element) =>
             element.getClientRects().length > 0 &&
+            getComputedStyle(element).visibility !== 'hidden' &&
             !element.closest('[hidden],[inert]') &&
-            !isClosedDetailsDescendant(element, dialogElement),
+            !isClosedDetailsDescendant(element, dialogElement) &&
+            isTabbableRadio(element, dialogElement),
         );
         const first = controls[0];
         const last = controls.at(-1);
-        if (!first || !last) return;
+        if (!first || !last) {
+          event.preventDefault();
+          return;
+        }
+        const active =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
         if (
           event.shiftKey &&
-          (document.activeElement === first || document.activeElement === dialogElement)
+          (!active ||
+            !dialogElement.contains(active) ||
+            active === dialogElement ||
+            active === first ||
+            Boolean(active.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING))
         ) {
           event.preventDefault();
           last.focus();
-        }
-        if (!event.shiftKey && document.activeElement === last) {
+        } else if (
+          !event.shiftKey &&
+          (!active ||
+            !dialogElement.contains(active) ||
+            active === last ||
+            Boolean(last.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING))
+        ) {
           event.preventDefault();
           first.focus();
         }
@@ -137,39 +174,70 @@ export function Dialog({
 export function Popover({
   label,
   ariaLabel,
+  title,
   children,
+  actions,
   surfaceId,
   icon,
+  iconNode,
   showLabel = false,
+  triggerTestId,
+  labelTestId,
 }: {
   label: string;
   ariaLabel?: string;
+  title?: string;
   children: ReactNode;
+  actions?: ReactNode;
   surfaceId?: string;
   icon?: string;
+  iconNode?: ReactNode;
   showLabel?: boolean;
+  triggerTestId?: string;
+  labelTestId?: string;
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const pointerInside = useRef(false);
+  const positionRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     const host = ref.current!;
     const content = host.querySelector<HTMLElement>('.popover-content')!;
+    const clearPosition = () => {
+      content.style.position = '';
+      content.style.width = '';
+      content.style.margin = '';
+      content.style.left = '';
+      content.style.right = '';
+      content.style.top = '';
+    };
     const position = () => {
-      if (!host.open || !host.isConnected) return;
+      if (!host.open || !host.isConnected) {
+        clearPosition();
+        return;
+      }
       const anchor = host.querySelector('summary')!.getBoundingClientRect();
+      const maxWidth = Math.max(200, Math.min(400, innerWidth - 32));
       content.style.position = 'fixed';
-      content.style.width = Math.min(400, innerWidth - 32) + 'px';
+      content.style.width = maxWidth + 'px';
       content.style.margin = '0';
       content.style.right = 'auto';
+      const measuredWidth = content.offsetWidth || maxWidth;
+      const preferLeft = anchor.left + measuredWidth <= innerWidth - 16;
+      const desiredLeft = preferLeft ? anchor.left : anchor.right - measuredWidth;
       content.style.left =
-        Math.max(
-          16,
-          Math.min(anchor.right - content.offsetWidth, innerWidth - content.offsetWidth - 16),
-        ) + 'px';
+        Math.max(16, Math.min(desiredLeft, Math.max(16, innerWidth - measuredWidth - 16))) + 'px';
+      const measuredHeight = content.offsetHeight;
+      const belowTop = anchor.bottom + 12;
+      const aboveTop = anchor.top - measuredHeight - 12;
+      let desiredTop = belowTop;
+      if (belowTop + measuredHeight > innerHeight - 16 && aboveTop >= 16) {
+        desiredTop = aboveTop;
+      }
       content.style.top =
-        Math.max(16, Math.min(anchor.bottom + 12, innerHeight - content.offsetHeight - 16)) + 'px';
+        Math.max(16, Math.min(desiredTop, Math.max(16, innerHeight - measuredHeight - 16))) + 'px';
     };
-    const observer = new ResizeObserver(() => requestAnimationFrame(position));
+    positionRef.current = position;
+    const observer = new ResizeObserver(() => position());
     observer.observe(content);
     host.addEventListener('toggle', position);
     addEventListener('resize', position);
@@ -193,11 +261,13 @@ export function Popover({
       ref={ref}
       data-surface={surfaceId}
       onToggle={(event) => {
-        if (!event.currentTarget.open) return;
-        for (const other of document.querySelectorAll<HTMLDetailsElement>(
-          'details.popover-host[open]',
-        ))
-          if (other !== event.currentTarget) other.open = false;
+        if (event.currentTarget.open) {
+          for (const other of document.querySelectorAll<HTMLDetailsElement>(
+            'details.popover-host[open]',
+          ))
+            if (other !== event.currentTarget) other.open = false;
+        }
+        positionRef.current();
       }}
       onPointerDown={() => {
         pointerInside.current = true;
@@ -220,21 +290,33 @@ export function Popover({
         }
       }}
     >
-      <summary className="button secondary" aria-label={ariaLabel ?? (icon ? label : undefined)}>
-        {icon ? <Icon name={icon} /> : label}
-        {icon && showLabel && <span>{label}</span>}
+      <summary
+        className="button secondary"
+        aria-label={ariaLabel ?? (icon || iconNode ? label : undefined)}
+        title={title}
+        data-testid={triggerTestId}
+      >
+        {iconNode ?? (icon ? <Icon name={icon} /> : label)}
+        {(icon || iconNode) && showLabel && (
+          <span className="popover-trigger-label" data-testid={labelTestId}>
+            {label}
+          </span>
+        )}
       </summary>
       <div className="popover-content">
         {children}
-        <Button
-          variant="quiet"
-          onClick={() => {
-            ref.current!.open = false;
-            ref.current!.querySelector('summary')?.focus();
-          }}
-        >
-          Close
-        </Button>
+        <div className="popover-actions">
+          {actions}
+          <Button
+            variant="quiet"
+            onClick={() => {
+              ref.current!.open = false;
+              ref.current!.querySelector('summary')?.focus();
+            }}
+          >
+            Close
+          </Button>
+        </div>
       </div>
     </details>
   );
@@ -288,19 +370,24 @@ function FloatingEditor({
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const position = () => {
       const anchor = trigger?.getBoundingClientRect();
+      const measuredWidth = element.offsetWidth;
+      const measuredHeight = element.offsetHeight;
       element.style.left =
         Math.max(
           16,
           Math.min(
-            (anchor?.right ?? innerWidth - 16) - element.offsetWidth,
-            innerWidth - element.offsetWidth - 16,
+            (anchor?.right ?? innerWidth - 16) - measuredWidth,
+            innerWidth - measuredWidth - 16,
           ),
         ) + 'px';
+      const belowTop = (anchor?.bottom ?? 80) + 12;
+      const aboveTop = anchor ? anchor.top - measuredHeight - 12 : belowTop;
+      let desiredTop = belowTop;
+      if (belowTop + measuredHeight > innerHeight - 16 && aboveTop >= 16) {
+        desiredTop = aboveTop;
+      }
       element.style.top =
-        Math.max(
-          16,
-          Math.min((anchor?.bottom ?? 80) + 12, innerHeight - element.offsetHeight - 16),
-        ) + 'px';
+        Math.max(16, Math.min(desiredTop, Math.max(16, innerHeight - measuredHeight - 16))) + 'px';
     };
     element.showPopover();
     position();
@@ -310,7 +397,20 @@ function FloatingEditor({
     const bodyControl = element.querySelector<HTMLElement>(
       ':scope > :not(.dialog-heading) input:not(:disabled), :scope > :not(.dialog-heading) select:not(:disabled), :scope > :not(.dialog-heading) textarea:not(:disabled), :scope > :not(.dialog-heading) button:not(:disabled)',
     );
-    (bodyControl ?? element.querySelector<HTMLElement>('h2'))?.focus();
+    let initialTarget = bodyControl;
+    if (
+      initialTarget instanceof HTMLInputElement &&
+      initialTarget.type === 'radio' &&
+      !initialTarget.checked &&
+      initialTarget.name
+    ) {
+      const radioName = initialTarget.name;
+      const checkedRadio = [
+        ...element.querySelectorAll<HTMLInputElement>('input[type="radio"]:not(:disabled)'),
+      ].find((radio) => radio.name === radioName && radio.checked);
+      if (checkedRadio) initialTarget = checkedRadio;
+    }
+    (initialTarget ?? element.querySelector<HTMLElement>('h2'))?.focus();
     const outside = (event: PointerEvent) => {
       if (!element.contains(event.target as Node) && !trigger?.contains(event.target as Node))
         close.current();
@@ -323,10 +423,12 @@ function FloatingEditor({
     };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
+    document.addEventListener('scroll', position, true);
     addEventListener('resize', position);
     return () => {
       document.removeEventListener('pointerdown', outside);
       document.removeEventListener('keydown', escape);
+      document.removeEventListener('scroll', position, true);
       removeEventListener('resize', position);
       sizeObserver.disconnect();
       element.hidePopover();

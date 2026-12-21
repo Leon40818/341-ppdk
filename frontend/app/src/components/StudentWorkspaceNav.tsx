@@ -1,3 +1,25 @@
+export function StudentBreadcrumb({
+  studentId,
+  studentAlias,
+  active,
+}: {
+  studentId: string;
+  studentAlias?: string;
+  active: 'Overview' | 'Activities' | 'Progress';
+}) {
+  const base = '/teacher/students/' + encodeURIComponent(studentId);
+  const label = studentAlias || 'Student';
+  return (
+    <nav className="breadcrumb" aria-label="Breadcrumb">
+      <a href="/teacher/students">Students</a>
+      <span aria-hidden="true">›</span>
+      {active === 'Overview' ? <span>{label}</span> : <a href={base}>{label}</a>}
+      <span aria-hidden="true">›</span>
+      <span aria-current="page">{active}</span>
+    </nav>
+  );
+}
+
 export function StudentWorkspaceNav({
   studentId,
   active,

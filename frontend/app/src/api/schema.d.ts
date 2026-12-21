@@ -67,6 +67,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register teacher account with rotatable system secret and issue teacher session
+         * @description Public auth operation requiring anonymous or teacher session cookie and synchronizer CSRF. LEARNER sessions receive 403 ROLE_FORBIDDEN without revocation. Applies IP sliding-window rate limit (429 RATE_LIMITED with Retry-After), verifies registrationKey in constant time against live rotatable system_secret (403 INVALID_REGISTRATION_SECRET), checks normalized username uniqueness (409 USERNAME_TAKEN), hashes password with {bcrypt} cost 12 outside DB write TX, inserts teacher account, rotates session cookie and CSRF to TEACHER mode, and returns 201 SessionView. Refresh GET /auth/csrf before next mutation.
+         */
+        post: operations["registerTeacher"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/logout": {
         parameters: {
             query?: never;
@@ -149,8 +169,7 @@ export interface paths {
         };
         /**
          * Read versioned activity catalog
-         * @description Read versioned activity catalog
-         *     See per-operation behavior in docs/domain/use-cases.md and OpenSpec capability specs.
+         * @description Read active versioned activity catalog (5 canonical packs; RETIRED versions such as asas-komunikasi-ms@1 are excluded from catalog listing while preserved for historical attempts/contexts). Accepts optional ?locale=en|ms (default en) projecting localized title, locale, and digest plus availableLocales.
          */
         get: operations["listActivities"];
         put?: never;
@@ -170,8 +189,7 @@ export interface paths {
         };
         /**
          * Read immutable activity for preview
-         * @description Preview reads this definition but never writes Attempt or Reward. Definitions contain local answer rules.
-         *     See per-operation behavior in docs/domain/use-cases.md and OpenSpec capability specs.
+         * @description Preview reads immutable canonical or localized ActivityDefinition (?locale=en|ms; defaults to base version locale when omitted) and never writes Attempt or Reward. Definitions contain local answer rules.
          */
         get: operations["readActivity"];
         put?: never;
@@ -197,8 +215,8 @@ export interface paths {
         get: operations["readPlan"];
         /**
          * Create immutable plan revision
-         * @description Reject archived student with 409 STUDENT_ARCHIVED. Ordered 1-3 distinct activityId/version pairs. Existing ACTIVE context keeps its old revision; only next preparation uses this revision.
-         *     Owner TEACHER; If-Match=0 first creation. 1-3 DISTINCT activityIds even across versions. Every successful non-retry PUT creates next immutable revision; stale retry is 412, reload required.
+         * @description Reject archived student with 409 STUDENT_ARCHIVED. Ordered 0-3 distinct activityId/version pairs (an empty list clears the next-session arrangement). Existing ACTIVE context keeps its old revision; only next preparation uses this revision.
+         *     Owner TEACHER; If-Match=0 first creation. 0-3 DISTINCT activityIds even across versions. Every successful non-retry PUT creates next immutable revision; stale retry is 412, reload required.
          */
         put: operations["replacePlan"];
         post?: never;
@@ -369,10 +387,29 @@ export interface paths {
         };
         /**
          * Read confirmed aggregate counts and ratios
-         * @description No data -> null rates, not 0 ability. Same filters for numerator/denominator. Adult help and other-device sync remain UNKNOWN.
-         *     Owner TEACHER. Confirmed data only, endedAt occurrence [from,to); receivedAt freshness separate. Ratio-of-sums, null zero denominator, otherDeviceSyncState and adultAssistance UNKNOWN.
+         * @description Owner TEACHER. Confirmed data only. Attempt counters (completedCount, finishedWithSkipsCount, endedEarlyCount) remain attempt-unit over attempt.ended_at in [from, to). Planned-session metrics (plannedActivityCount, completedActivityCount, unstartedActivityCount, sessionCompletionRate) scope strictly to CLOSED activated contexts (activated_at IS NOT NULL AND status = CLOSED) filtered by COALESCE(closed_at, activated_at) in [from, to) and frozen plan_entry. When plannedActivityCount > 0, completionRate equals sessionCompletionRate (e.g., 1 completed of 3 planned -> 0.333333); when plannedActivityCount == 0, completionRate falls back to completedCount / totalAttempts (null when 0).
          */
         get: operations["readSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/students/{studentId}/contexts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List activated student learning sessions with planned vs actual activity status
+         * @description Owner TEACHER only. Lists activated learning contexts (activated_at IS NOT NULL: ACTIVE and CLOSED) ordered by COALESCE(closed_at, activated_at) DESC, id DESC. Date filters [from, to) apply to COALESCE(closed_at, activated_at); activityId filter restricts to contexts whose frozen plan_entry contains activityId.
+         */
+        get: operations["listStudentContexts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -439,6 +476,7 @@ export interface components {
                 message: string;
             }[];
         };
+        /** @description Learner support and instructional language settings. Write payloads default omitted language to 'en'; server responses always emit language ('en' or 'ms'). Legacy 4-key CLOSED bundle_json rows remain valid. */
         SupportSettings: {
             /** @enum {integer} */
             optionCount: 2 | 3;
@@ -448,6 +486,11 @@ export interface components {
             celebrationEnabled: boolean;
             /** @enum {string} */
             rewardKind: "STAR" | "LEAF";
+            /**
+             * @default en
+             * @enum {string}
+             */
+            language: "en" | "ms";
         };
         StudentCreate: {
             alias: string;
@@ -474,6 +517,11 @@ export interface components {
             settings: components["schemas"]["SupportSettings"];
             archived: boolean;
             version: number;
+            /**
+             * Format: date-time
+             * @description Latest submitted attempt endedAt timestamp; omitted or null when the student has no submitted attempts.
+             */
+            lastActivityAt?: string | null;
         };
         StudentPage: {
             items: components["schemas"]["Student"][];
@@ -490,6 +538,12 @@ export interface components {
             username: string;
             password: string;
         };
+        TeacherRegisterRequest: {
+            registrationKey: string;
+            username: string;
+            password: string;
+            displayName: string;
+        };
         SessionView: {
             /** @constant */
             mode: "ANONYMOUS";
@@ -498,6 +552,8 @@ export interface components {
             mode: "TEACHER";
             /** Format: uuid */
             teacherId: string;
+            username: string;
+            displayName: string;
             /** Format: date-time */
             expiresAt: string;
         } | {
@@ -552,6 +608,7 @@ export interface components {
             locale: string;
             itemCount: number;
             digest: string;
+            availableLocales: ("en" | "ms")[];
         };
         ActivityDefinition: {
             id: string;
@@ -574,7 +631,7 @@ export interface components {
             activityId: string;
             activityVersion: number;
         };
-        /** @description Ordered and distinct activityId/version pairs. Server checks referenced versions. */
+        /** @description Ordered and distinct activityId/version pairs (0-3; empty array clears the plan). Server checks referenced versions. */
         PlanWrite: {
             entries: components["schemas"]["PlanEntry"][];
         };
@@ -748,6 +805,8 @@ export interface components {
         AttemptListItem: {
             /** Format: uuid */
             attemptId: string;
+            /** Format: uuid */
+            contextId: string;
             activityId: string;
             activityVersion: number;
             /** @enum {string} */
@@ -783,6 +842,7 @@ export interface components {
             bundle: components["schemas"]["LearningBundle"];
             evidence: components["schemas"]["AttemptEnvelope"];
         };
+        /** @description Aggregate reporting summary. completedCount/finishedWithSkipsCount/endedEarlyCount are attempt-unit counts; plannedActivityCount/completedActivityCount/unstartedActivityCount/sessionCompletionRate scope strictly to CLOSED activated sessions. completionRate equals sessionCompletionRate when plannedActivityCount > 0 and falls back to attempt completion ratio only when plannedActivityCount == 0. */
         Summary: {
             /** Format: uuid */
             studentId: string;
@@ -807,6 +867,46 @@ export interface components {
             adultAssistance: "UNKNOWN";
             /** @constant */
             otherDeviceSyncState: "UNKNOWN";
+            plannedActivityCount: number;
+            completedActivityCount: number;
+            unstartedActivityCount: number;
+            sessionCompletionRate: number | null;
+        };
+        ContextPlannedActivity: {
+            position: number;
+            activityId: string;
+            activityVersion: number;
+            title: string;
+            /** @enum {string} */
+            status: "completed" | "finished_with_skips" | "ended_early" | "unstarted";
+            /** Format: uuid */
+            attemptId: string | null;
+            /** Format: date-time */
+            occurredAt: string | null;
+        };
+        StudentContextItem: {
+            /** Format: uuid */
+            contextId: string;
+            /** @enum {string} */
+            status: "ACTIVE" | "CLOSED";
+            /** Format: uuid */
+            planRevisionId: string;
+            /** @enum {string} */
+            language: "en" | "ms";
+            /** Format: date-time */
+            activatedAt: string;
+            /** Format: date-time */
+            closedAt: string | null;
+            plannedActivityCount: number;
+            completedActivityCount: number;
+            unstartedActivityCount: number;
+            activities: components["schemas"]["ContextPlannedActivity"][];
+        };
+        StudentContextListResponse: {
+            items: components["schemas"]["StudentContextItem"][];
+            page: number;
+            pageSize: number;
+            total: number;
         };
     };
     responses: never;
@@ -826,6 +926,8 @@ export interface components {
         /** @description Exclusive UTC instant; must be later than from. */
         To: string;
         ActivityFilter: string;
+        /** @description Instructional language ('en' or 'ms'; defaults to 'en' on catalog listing). */
+        ActivityLocale: "en" | "ms";
     };
     requestBodies: never;
     headers: never;
@@ -1049,6 +1151,106 @@ export interface operations {
             };
         };
     };
+    registerTeacher: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeacherRegisterRequest"];
+            };
+        };
+        responses: {
+            /** @description Teacher account created and session upgraded to TEACHER */
+            201: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionView"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description CSRF invalid (CSRF_INVALID), learner role denied (ROLE_FORBIDDEN), or invalid registration secret (INVALID_REGISTRATION_SECRET) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Normalized username already exists (USERNAME_TAKEN) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limited (RATE_LIMITED; includes Retry-After header) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     logout: {
         parameters: {
             query?: never;
@@ -1141,6 +1343,12 @@ export interface operations {
                 pageSize?: components["parameters"]["PageSize"];
                 /** @description false: active students only; true: all owned including archived. Literal true/false only. */
                 includeArchived?: boolean;
+                /** @description Case-insensitive substring filter on student alias (trimmed, max 40 characters). */
+                q?: string;
+                /** @description Primary sort field for owned students. */
+                sortBy?: "alias" | "createdAt" | "lastActivityAt";
+                /** @description Sort direction for owned students (NULLS LAST for lastActivityAt, tie-broken by id DESC). */
+                sortDir?: "asc" | "desc";
             };
             header?: never;
             path?: never;
@@ -1523,7 +1731,10 @@ export interface operations {
     };
     listActivities: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Instructional language ('en' or 'ms'; defaults to 'en' on catalog listing). */
+                locale?: components["parameters"]["ActivityLocale"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1568,6 +1779,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Unsupported locale query parameter (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Unexpected internal failure; no stack trace or SQL disclosed */
             500: {
                 headers: {
@@ -1590,7 +1810,10 @@ export interface operations {
     };
     readActivity: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Instructional language ('en' or 'ms'; defaults to 'en' on catalog listing). */
+                locale?: components["parameters"]["ActivityLocale"];
+            };
             header?: never;
             path: {
                 activityId: components["parameters"]["ActivityId"];
@@ -1640,6 +1863,15 @@ export interface operations {
             };
             /** @description Not found or not owned */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported locale query parameter (VALIDATION_FAILED) */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2734,6 +2966,101 @@ export interface operations {
                 };
             };
             /** @description Invalid content/evidence */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listStudentContexts: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                pageSize?: components["parameters"]["PageSize"];
+                /** @description Inclusive UTC instant. */
+                from?: components["parameters"]["From"];
+                /** @description Exclusive UTC instant; must be later than from. */
+                to?: components["parameters"]["To"];
+                activityId?: components["parameters"]["ActivityFilter"];
+            };
+            header?: never;
+            path: {
+                studentId: components["parameters"]["StudentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated session-by-session planned vs actual activity breakdown */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentContextListResponse"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied or CSRF invalid */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found or not owned */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid pagination or filter (VALIDATION_FAILED) */
             422: {
                 headers: {
                     [name: string]: unknown;

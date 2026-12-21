@@ -2,58 +2,112 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="edu.usm.ppdk.infrastructure.dao.IStudentDao">
     <sql id="columns">id::text AS id, owner_teacher_id::text AS owner_teacher_id, alias, avatar_key,
-        option_count, sound_enabled, celebration_enabled, reward_kind, archived_at, version, created_at, updated_at</sql>
+        option_count, sound_enabled, celebration_enabled, reward_kind, language, archived_at, version, created_at, updated_at</sql>
     <select id="findOwned" resultType="edu.usm.ppdk.infrastructure.dao.po.StudentProfilePO">
-        SELECT <include refid="columns"/>, 0::bigint AS total FROM student_profile
+        SELECT <include refid="columns"/>,
+            (SELECT MAX(a.ended_at) FROM attempt a WHERE a.student_id = student_profile.id) AS last_activity_at,
+            0::bigint AS total
+        FROM student_profile
         WHERE owner_teacher_id = CAST(#{owner} AS uuid) AND id = CAST(#{id} AS uuid)
     </select>
     <select id="lockOwned" resultType="edu.usm.ppdk.infrastructure.dao.po.StudentProfilePO">
-        SELECT <include refid="columns"/>, 0::bigint AS total FROM student_profile
+        SELECT <include refid="columns"/>, NULL::timestamptz AS last_activity_at, 0::bigint AS total FROM student_profile
         WHERE owner_teacher_id = CAST(#{owner} AS uuid) AND id = CAST(#{id} AS uuid) FOR UPDATE
     </select>
     <select id="pageOwned" resultType="edu.usm.ppdk.infrastructure.dao.po.StudentProfilePO">
         WITH totals AS (
-            SELECT count(*) AS total FROM student_profile
-            WHERE owner_teacher_id = CAST(#{owner} AS uuid)
-              AND (#{includeArchived} OR archived_at IS NULL)
+            SELECT count(*) AS total FROM student_profile s
+            WHERE s.owner_teacher_id = CAST(#{owner} AS uuid)
+              AND (#{includeArchived} OR s.archived_at IS NULL)
+              <if test="qPattern != null">
+                  AND LOWER(s.alias) LIKE '%' || LOWER(#{qPattern}) || '%' ESCAPE '\'
+              </if>
         ), page AS (
-            SELECT id, owner_teacher_id, alias, avatar_key, option_count, sound_enabled,
-                celebration_enabled, reward_kind, archived_at, version, created_at, updated_at
-            FROM student_profile
-            WHERE owner_teacher_id = CAST(#{owner} AS uuid)
-              AND (#{includeArchived} OR archived_at IS NULL)
-            ORDER BY created_at DESC, id DESC
+            SELECT s.id, s.owner_teacher_id, s.alias, s.avatar_key, s.option_count, s.sound_enabled,
+                s.celebration_enabled, s.reward_kind, s.language, s.archived_at, s.version, s.created_at, s.updated_at,
+                la.last_activity_at
+            FROM student_profile s
+            LEFT JOIN (
+                SELECT student_id, MAX(ended_at) AS last_activity_at
+                FROM attempt
+                GROUP BY student_id
+            ) la ON la.student_id = s.id
+            WHERE s.owner_teacher_id = CAST(#{owner} AS uuid)
+              AND (#{includeArchived} OR s.archived_at IS NULL)
+              <if test="qPattern != null">
+                  AND LOWER(s.alias) LIKE '%' || LOWER(#{qPattern}) || '%' ESCAPE '\'
+              </if>
+            <choose>
+                <when test="sortBy == 'alias' and sortDir == 'asc'">
+                    ORDER BY LOWER(s.alias) ASC, s.alias ASC, s.id DESC
+                </when>
+                <when test="sortBy == 'alias' and sortDir == 'desc'">
+                    ORDER BY LOWER(s.alias) DESC, s.alias DESC, s.id DESC
+                </when>
+                <when test="sortBy == 'createdAt' and sortDir == 'asc'">
+                    ORDER BY s.created_at ASC, s.id DESC
+                </when>
+                <when test="sortBy == 'lastActivityAt' and sortDir == 'asc'">
+                    ORDER BY la.last_activity_at ASC NULLS LAST, s.id DESC
+                </when>
+                <when test="sortBy == 'lastActivityAt' and sortDir == 'desc'">
+                    ORDER BY la.last_activity_at DESC NULLS LAST, s.id DESC
+                </when>
+                <otherwise>
+                    ORDER BY s.created_at DESC, s.id DESC
+                </otherwise>
+            </choose>
             LIMIT #{limit} OFFSET #{offset}
         )
         SELECT page.id::text AS id, page.owner_teacher_id::text AS owner_teacher_id, page.alias, page.avatar_key,
-            page.option_count, page.sound_enabled, page.celebration_enabled, page.reward_kind, page.archived_at,
-            page.version, page.created_at, page.updated_at, totals.total
+            page.option_count, page.sound_enabled, page.celebration_enabled, page.reward_kind, page.language, page.archived_at,
+            page.version, page.created_at, page.updated_at, page.last_activity_at, totals.total
         FROM totals LEFT JOIN page ON true
+        <choose>
+            <when test="sortBy == 'alias' and sortDir == 'asc'">
+                ORDER BY LOWER(page.alias) ASC, page.alias ASC, page.id DESC
+            </when>
+            <when test="sortBy == 'alias' and sortDir == 'desc'">
+                ORDER BY LOWER(page.alias) DESC, page.alias DESC, page.id DESC
+            </when>
+            <when test="sortBy == 'createdAt' and sortDir == 'asc'">
+                ORDER BY page.created_at ASC, page.id DESC
+            </when>
+            <when test="sortBy == 'lastActivityAt' and sortDir == 'asc'">
+                ORDER BY page.last_activity_at ASC NULLS LAST, page.id DESC
+            </when>
+            <when test="sortBy == 'lastActivityAt' and sortDir == 'desc'">
+                ORDER BY page.last_activity_at DESC NULLS LAST, page.id DESC
+            </when>
+            <otherwise>
+                ORDER BY page.created_at DESC, page.id DESC
+            </otherwise>
+        </choose>
     </select>
     <insert id="insert">
         INSERT INTO student_profile(id, owner_teacher_id, alias, avatar_key, option_count, sound_enabled,
-            celebration_enabled, reward_kind, archived_at, version, created_at, updated_at)
+            celebration_enabled, reward_kind, language, archived_at, version, created_at, updated_at)
         VALUES (CAST(#{id} AS uuid), CAST(#{ownerTeacherId} AS uuid), #{alias}, #{avatarKey}, #{optionCount},
-            #{soundEnabled}, #{celebrationEnabled}, #{rewardKind}, #{archivedAt,jdbcType=TIMESTAMP}, #{version}, #{createdAt}, #{updatedAt})
+            #{soundEnabled}, #{celebrationEnabled}, #{rewardKind}, #{language}, #{archivedAt,jdbcType=TIMESTAMP}, #{version}, #{createdAt}, #{updatedAt})
     </insert>
     <select id="seedOwnerExists" resultType="boolean">
         SELECT EXISTS(SELECT 1 FROM teacher WHERE id=CAST(#{owner} AS uuid))
     </select>
     <select id="lockSeedById" resultType="edu.usm.ppdk.infrastructure.dao.po.StudentProfilePO">
-        SELECT <include refid="columns"/>, 0::bigint AS total FROM student_profile
+        SELECT <include refid="columns"/>, NULL::timestamptz AS last_activity_at, 0::bigint AS total FROM student_profile
         WHERE id=CAST(#{id} AS uuid) FOR UPDATE
     </select>
     <insert id="insertSeedIfAbsent">
         INSERT INTO student_profile(id, owner_teacher_id, alias, avatar_key, option_count, sound_enabled,
-            celebration_enabled, reward_kind, archived_at, version, created_at, updated_at)
+            celebration_enabled, reward_kind, language, archived_at, version, created_at, updated_at)
         VALUES (CAST(#{id} AS uuid), CAST(#{ownerTeacherId} AS uuid), #{alias}, #{avatarKey}, #{optionCount},
-            #{soundEnabled}, #{celebrationEnabled}, #{rewardKind}, #{archivedAt,jdbcType=TIMESTAMP}, #{version}, #{createdAt}, #{updatedAt})
+            #{soundEnabled}, #{celebrationEnabled}, #{rewardKind}, #{language}, #{archivedAt,jdbcType=TIMESTAMP}, #{version}, #{createdAt}, #{updatedAt})
         ON CONFLICT (id) DO NOTHING
     </insert>
     <update id="updateExpected">
         UPDATE student_profile SET alias=#{profile.alias}, avatar_key=#{profile.avatarKey}, option_count=#{profile.optionCount},
             sound_enabled=#{profile.soundEnabled}, celebration_enabled=#{profile.celebrationEnabled}, reward_kind=#{profile.rewardKind},
-            archived_at=#{profile.archivedAt,jdbcType=TIMESTAMP}, version=#{profile.version}, updated_at=#{profile.updatedAt}
+            language=#{profile.language}, archived_at=#{profile.archivedAt,jdbcType=TIMESTAMP}, version=#{profile.version}, updated_at=#{profile.updatedAt}
         WHERE id=CAST(#{profile.id} AS uuid) AND owner_teacher_id=CAST(#{profile.ownerTeacherId} AS uuid) AND version=#{expected}
     </update>
 </mapper>

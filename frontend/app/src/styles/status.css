@@ -51,12 +51,15 @@
   font-weight: 600;
 }
 .preview-label {
-  color: var(--info);
-  background: var(--info-bg);
-  border: 1px solid var(--info);
-  padding: var(--space-12) 20px;
-  border-radius: 12px;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  color: var(--primary);
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  padding: 6px var(--space-14, 14px);
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 700;
 }
 .spinner {
   width: 16px;

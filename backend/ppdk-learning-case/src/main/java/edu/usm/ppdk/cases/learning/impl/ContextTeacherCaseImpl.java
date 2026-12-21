@@ -98,9 +98,17 @@ public final class ContextTeacherCaseImpl implements IContextTeacherCase {
     private IdentityResultDTO rotate(BrowserSessionAggregate old, TeacherId teacher, ContextId context) {
         var result = sessions.rotate(old, teacher, context);
         var replacement = result.session();
-        var view = new SessionResponseDTO(replacement.mode().name(),
-                replacement.teacherId() == null ? null : replacement.teacherId().value(),
-                replacement.contextId() == null ? null : replacement.contextId().value(), replacement.effectiveExpiry());
+        SessionResponseDTO view;
+        if (replacement.mode() == SessionModeVO.TEACHER) {
+            var account = authentication.findTeacher(replacement.teacherId())
+                    .orElseThrow(() -> new IllegalStateException("Session teacher account was not found"));
+            view = new SessionResponseDTO(replacement.mode().name(), account.id().value(),
+                    account.username().value(), account.effectiveDisplayName(), null, replacement.effectiveExpiry());
+        } else {
+            view = new SessionResponseDTO(replacement.mode().name(),
+                    replacement.teacherId() == null ? null : replacement.teacherId().value(),
+                    replacement.contextId() == null ? null : replacement.contextId().value(), replacement.effectiveExpiry());
+        }
         return new IdentityResultDTO(view, null, result.credential(), false);
     }
 }

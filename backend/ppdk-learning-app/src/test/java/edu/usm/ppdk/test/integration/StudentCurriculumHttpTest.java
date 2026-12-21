@@ -132,7 +132,7 @@ class StudentCurriculumHttpTest {
         var empty=body(a.send("GET","/students?page=999999&pageSize=1",null,null,false));assertEquals(List.of(),empty.get("items"));assertEquals(active,((Number)empty.get("total")).longValue());
         var all=body(a.send("GET","/students?includeArchived=true",null,null,false));assertEquals(active+1,((Number)all.get("total")).longValue());
         code(422,"VALIDATION_FAILED",a.send("GET","/students?pageSize=51",null,null,false));
-        for(String query:List.of("unknown=1","page=0&page=1","includeArchived=1","page=1.2"))code(400,"MALFORMED_REQUEST",a.send("GET","/students?"+query,null,null,false));
+        for(String query:List.of("unknown=1","page=0&page=1","includeArchived=1","page=1.2","sortBy=unknown","sortDir=up","q="+"a".repeat(41)))code(400,"MALFORMED_REQUEST",a.send("GET","/students?"+query,null,null,false));
         code(409,"STUDENT_ARCHIVED",a.send("PUT","/students/"+one+"/plan",plan("object-recognition"),"\"0\"",true));
     }
 
@@ -157,14 +157,20 @@ class StudentCurriculumHttpTest {
         var a=login(usernameA);String id=create(a,"Revision Demo"),path="/students/"+id+"/plan";
         code(428,"PRECONDITION_REQUIRED",a.send("PUT",path,plan("object-recognition"),null,true));
         for(String tag:List.of("0","W/\"0\"","*","\"0\",\"1\"","\"999999999999999999999\""))code(400,"MALFORMED_REQUEST",a.send("PUT",path,plan("object-recognition"),tag,true));
-        code(422,"VALIDATION_FAILED",a.send("PUT",path,"{\"entries\":[]}","\"0\"",true));
+        code(422,"VALIDATION_FAILED",a.send("PUT",path,"{\"entries\":[{\"activityId\":\"object-recognition\",\"activityVersion\":1},{\"activityId\":\"quantity-one-five\",\"activityVersion\":1},{\"activityId\":\"daily-sequences\",\"activityVersion\":1},{\"activityId\":\"everyday-communication\",\"activityVersion\":1}]}","\"0\"",true));
         code(422,"VALIDATION_FAILED",a.send("PUT",path,"{\"entries\":[{\"activityId\":\"object-recognition\",\"activityVersion\":1},{\"activityId\":\"object-recognition\",\"activityVersion\":2}]}","\"0\"",true));
         code(404,"ACTIVITY_NOT_FOUND",a.send("PUT",path,plan("missing"),"\"0\"",true));
         var first=a.send("PUT",path,plan("object-recognition"),"\"0\"",true);assertEquals(200,first.statusCode());assertEquals("\"1\"",first.headers().firstValue("ETag").orElseThrow());
         var saved=body(first);String planId=(String)saved.get("planId"),revision=(String)saved.get("revisionId");
         code(412,"VERSION_MISMATCH",a.send("PUT",path,plan("object-recognition"),"\"0\"",true));
         var next=body(a.send("PUT",path,plan("object-recognition"),"\"1\"",true));assertEquals(2,next.get("version"));assertEquals(planId,next.get("planId"));assertNotEquals(revision,next.get("revisionId"));
-        assertEquals(2,scalar("SELECT count(*) FROM plan_revision WHERE plan_id='"+planId+"'::uuid"));
+        var clearedRes=a.send("PUT",path,"{\"entries\":[]}","\"2\"",true);assertEquals(200,clearedRes.statusCode());assertEquals("\"3\"",clearedRes.headers().firstValue("ETag").orElseThrow());
+        var cleared=body(clearedRes);assertEquals(3,cleared.get("version"));assertEquals(planId,cleared.get("planId"));assertEquals(List.of(),cleared.get("entries"));
+        var readBack=body(a.send("GET",path,null,null,false));assertEquals(3,readBack.get("version"));assertEquals(List.of(),readBack.get("entries"));
+        code(409,"CONTEXT_STALE",a.send("POST","/learning-contexts",json.writeValueAsString(Map.of(
+                "contextId",UUID.randomUUID().toString(),"studentId",id,"planRevisionId",cleared.get("revisionId"),
+                "expectedProfileVersion",1,"deviceId",UUID.randomUUID().toString())),null,true));
+        assertEquals(3,scalar("SELECT count(*) FROM plan_revision WHERE plan_id='"+planId+"'::uuid"));
         assertEquals(1,scalar("SELECT revision_number FROM plan_revision WHERE id='"+revision+"'::uuid"));
         assertEquals(1,body(a.send("GET","/students/"+id,null,null,false)).get("version"));
     }
@@ -204,10 +210,11 @@ class StudentCurriculumHttpTest {
 
     @Test void catalogAndPreviewRoundTripActualDefinitionsWithoutDomainWrites() throws Exception {
         var a=login(usernameA);var before=fingerprints();var response=a.send("GET","/activities",null,null,false);assertEquals(200,response.statusCode());
-        var items=(List<?>)body(response).get("items");assertEquals(scalar("SELECT count(*) FROM activity_version"),items.size());
-        var keys=new HashSet<String>();for(Object value:items){var item=(Map<?,?>)value;assertTrue(keys.add(item.get("id")+"/"+item.get("version")));}
-        var storedKeys=new HashSet<String>();try(var c=database.getConnection();var s=c.createStatement();var r=s.executeQuery("SELECT activity_id,version FROM activity_version")){while(r.next())storedKeys.add(r.getString(1)+"/"+r.getInt(2));}assertEquals(storedKeys,keys);
-        assertEquals(6,definitions.stream().filter(d->{var key=codec.read(d).key();return keys.contains(key.id()+"/"+key.version());}).count());
+        var items=(List<?>)body(response).get("items");assertEquals(scalar("SELECT count(*) FROM activity_version WHERE catalog_status='ACTIVE'"),items.size());
+        var keys=new HashSet<String>();for(Object value:items){var item=(Map<?,?>)value;assertTrue(keys.add(item.get("id")+"/"+item.get("version")));assertNotNull(item.get("availableLocales"));}
+        var storedKeys=new HashSet<String>();try(var c=database.getConnection();var s=c.createStatement();var r=s.executeQuery("SELECT activity_id,version FROM activity_version WHERE catalog_status='ACTIVE'")){while(r.next())storedKeys.add(r.getString(1)+"/"+r.getInt(2));}assertEquals(storedKeys,keys);
+        assertEquals(5,definitions.stream().filter(d->{var key=codec.read(d).key();return keys.contains(key.id()+"/"+key.version());}).count());
+        assertFalse(keys.contains("asas-komunikasi-ms/1"));
         for(String definition:definitions){var expected=codec.read(definition);var preview=a.send("GET","/activities/"+expected.key().id()+"/versions/1",null,null,false);
             assertEquals(200,preview.statusCode());assertEquals(codec.write(expected),codec.write(codec.read(preview.body())));}
         assertEquals(before,fingerprints());code(404,"ACTIVITY_NOT_FOUND",a.send("GET","/activities/absent/versions/1",null,null,false));

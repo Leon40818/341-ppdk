@@ -36,7 +36,9 @@ public final class StudentCaseImpl implements IStudentCase {
             AvatarKeyVO avatar = request.avatarKey() == null ? null : parseAvatar(request.avatarKey());
             SupportSettingsVO settings = request.settings() == null ? null : parseSettings(request.settings());
             var patch=new StudentPatchVO(request.alias(),avatar,settings,request.archived());
-            return dto(OwnedStudentSnapshotVO.from(students.edit(owner,new StudentId(id),expectedVersion,patch)));
+            var edited=students.edit(owner,new StudentId(id),expectedVersion,patch);
+            var current=policy.requireOwnedStudent(owner,edited.id(),false);
+            return dto(OwnedStudentSnapshotVO.from(edited,current.lastActivityAt()));
         });
     }
     private static AvatarKeyVO parseAvatar(String value) {
@@ -52,17 +54,25 @@ public final class StudentCaseImpl implements IStudentCase {
         catch (IllegalArgumentException | NullPointerException bad) {
             throw BusinessException.invalid("settings.rewardKind", "Invalid reward kind");
         }
-        return new SupportSettingsVO(s.optionCount(), s.soundEnabled(), s.celebrationEnabled(), reward);
+        return new SupportSettingsVO(s.optionCount(), s.soundEnabled(), s.celebrationEnabled(), reward, s.language());
     }
-    public StudentPageResponseDTO list(CallerSecurityDTO caller, boolean includeArchived, int page, int pageSize) {
+    public StudentPageResponseDTO list(CallerSecurityDTO caller, StudentListRequestDTO query) {
         return access.execute(caller,false,owner -> {
-            var result=policy.listOwned(owner,includeArchived,page,pageSize);
+            var listQuery=new StudentListQueryVO(
+                    query.includeArchived(),
+                    query.q(),
+                    StudentSortFieldVO.parseOrDefault(query.sortBy()),
+                    SortDirectionVO.parseOrDefault(query.sortDir()),
+                    query.page(),
+                    query.pageSize());
+            var result=policy.listOwned(owner,listQuery);
             return new StudentPageResponseDTO(result.items().stream().map(this::dto).toList(),result.page(),result.pageSize(),result.total());
         });
     }
     private StudentResponseDTO dto(OwnedStudentSnapshotVO p) {
         var s=p.settings();
         return new StudentResponseDTO(p.id().value(),p.ownerTeacherId().value(),p.alias(),p.avatarKey().name(),
-                new SupportSettingsDTO(s.optionCount(),s.soundEnabled(),s.celebrationEnabled(),s.rewardKind().name()),p.archived(),p.version());
+                new SupportSettingsDTO(s.optionCount(),s.soundEnabled(),s.celebrationEnabled(),s.rewardKind().name(),s.language()),
+                p.archived(),p.version(),p.lastActivityAt());
     }
 }

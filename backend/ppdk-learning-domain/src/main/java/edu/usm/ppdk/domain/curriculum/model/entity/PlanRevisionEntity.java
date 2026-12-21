@@ -15,7 +15,7 @@ public record PlanRevisionEntity(UUID id, UUID planId, long revisionNumber, Inst
         entries = validateEntries(entries);
     }
     public static List<ActivityKeyVO> validateEntries(List<ActivityKeyVO> entries) {
-        var copy = ContentRules.copy(entries, 1, 3, "entries");
+        var copy = ContentRules.copy(entries, 0, 3, "entries");
         if (copy.stream().map(ActivityKeyVO::id).distinct().count() != copy.size()) {
             throw BusinessException.invalid("entries", "Activity IDs must be distinct, including across versions");
         }

@@ -54,7 +54,7 @@ public final class StudentSeedCaseImpl implements IStudentSeedCase {
             var settings=s.settings();
             return new StudentProfileAggregate(new StudentId(s.id()),new TeacherId(s.ownerTeacherId()),s.alias(),
                     AvatarKeyVO.valueOf(s.avatarKey()),new SupportSettingsVO(settings.optionCount(),settings.soundEnabled(),
-                    settings.celebrationEnabled(),RewardKindVO.valueOf(settings.rewardKind())),s.archived()?now:null,1,now,now);
+                    settings.celebrationEnabled(),RewardKindVO.valueOf(settings.rewardKind()),settings.language()),s.archived()?now:null,1,now,now);
         } catch(IllegalArgumentException | NullPointerException invalid) {
             throw BusinessException.invalid("students","Invalid seed profile definition");
         }

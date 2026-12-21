@@ -15,6 +15,11 @@ if (!fs.existsSync('dist-live/ppdk-live-worker.js')) throw Error('Live worker is
 const graph = JSON.parse(fs.readFileSync('dist-live/ppdk-live-graph.json', 'utf8'));
 if (graph.some((id) => /(?:^|\/)(?:mocks|msw|features\/dev)(?:\/|$)/.test(id)))
   throw Error('Live module graph contains Mock code.');
+for (const file of files.filter((f) => f.endsWith('.js'))) {
+  const text = fs.readFileSync(file, 'utf8');
+  if (/(?:mockServiceWorker|__PPDK_MOCK__|ppdk-mock-register-key)/.test(text))
+    throw Error('Live JS bundle leaked Mock seed/runtime token: ' + file);
+}
 const sourceContent = walk('public/content');
 for (const source of sourceContent) {
   const target = path.join('dist-live', path.relative('public', source));
@@ -52,7 +57,8 @@ if (
   throw Error('Live precache-manifest.json does not match emitted assets.');
 const jsGzipBytes = size('.js');
 const cssGzipBytes = size('.css');
-if (entryJsGzipBytes > 120 * 1024 || jsGzipBytes > 300 * 1024 || cssGzipBytes > 50 * 1024)
+// Includes the lazy-loaded ReportCharts (recharts) async analytics chunk while keeping entryJs tight.
+if (entryJsGzipBytes > 120 * 1024 || jsGzipBytes > 340 * 1024 || cssGzipBytes > 50 * 1024)
   throw Error('Live bundle exceeds existing gzip limits.');
 console.log(
   JSON.stringify({

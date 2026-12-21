@@ -33,6 +33,8 @@
     "body": {
       "mode": "TEACHER",
       "teacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+      "username": "demo-a",
+      "displayName": "Teacher Demo A",
       "expiresAt": "2099-01-01T00:00:00Z"
     },
     "headers": {},
@@ -57,12 +59,45 @@
     "body": {
       "mode": "TEACHER",
       "teacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+      "username": "demo-a",
+      "displayName": "Teacher Demo A",
       "expiresAt": "2099-01-01T00:00:00Z"
     },
     "headers": {},
     "request": {
       "username": "demo-a",
       "password": "example-only-not-a-real-password"
+    }
+  },
+  {
+    "operationId": "registerTeacher",
+    "method": "POST",
+    "path": "/auth/register",
+    "declaredStatuses": [
+      "201",
+      "400",
+      "403",
+      "409",
+      "413",
+      "422",
+      "429",
+      "500",
+      "503"
+    ],
+    "status": 201,
+    "body": {
+      "mode": "TEACHER",
+      "teacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+      "username": "demo-register",
+      "displayName": "Teacher Demo Register",
+      "expiresAt": "2099-01-01T00:00:00Z"
+    },
+    "headers": {},
+    "request": {
+      "registrationKey": "example-only-not-a-real-registration-secret",
+      "username": "demo-register",
+      "password": "example-only-not-a-real-password",
+      "displayName": "Teacher Demo Register"
     }
   },
   {
@@ -109,7 +144,8 @@
             "optionCount": 3,
             "soundEnabled": false,
             "celebrationEnabled": false,
-            "rewardKind": "STAR"
+            "rewardKind": "STAR",
+            "language": "en"
           },
           "archived": false,
           "version": 1
@@ -146,7 +182,8 @@
         "optionCount": 3,
         "soundEnabled": false,
         "celebrationEnabled": false,
-        "rewardKind": "STAR"
+        "rewardKind": "STAR",
+        "language": "en"
       },
       "archived": false,
       "version": 1
@@ -188,7 +225,8 @@
         "optionCount": 3,
         "soundEnabled": false,
         "celebrationEnabled": false,
-        "rewardKind": "STAR"
+        "rewardKind": "STAR",
+        "language": "en"
       },
       "archived": false,
       "version": 1
@@ -226,7 +264,8 @@
         "optionCount": 3,
         "soundEnabled": false,
         "celebrationEnabled": false,
-        "rewardKind": "STAR"
+        "rewardKind": "STAR",
+        "language": "en"
       },
       "archived": false,
       "version": 1
@@ -248,7 +287,8 @@
       "403",
       "400",
       "503",
-      "500"
+      "500",
+      "422"
     ],
     "status": 200,
     "body": {
@@ -261,7 +301,11 @@
           "schemaVersion": 1,
           "locale": "en",
           "itemCount": 5,
-          "digest": "e63e5fa7b7650f1069835ddfe7c513c3b0da9a0f8f3c709573dd7570a70741f4"
+          "digest": "e63e5fa7b7650f1069835ddfe7c513c3b0da9a0f8f3c709573dd7570a70741f4",
+          "availableLocales": [
+            "en",
+            "ms"
+          ]
         },
         {
           "id": "quantity-one-five",
@@ -271,7 +315,11 @@
           "schemaVersion": 1,
           "locale": "en",
           "itemCount": 5,
-          "digest": "a85c191d29c00cb98ebce5919a1f6af4a91c1ae4e7b7cae6656dbb3526a2d5ea"
+          "digest": "a85c191d29c00cb98ebce5919a1f6af4a91c1ae4e7b7cae6656dbb3526a2d5ea",
+          "availableLocales": [
+            "en",
+            "ms"
+          ]
         },
         {
           "id": "daily-sequences",
@@ -281,7 +329,11 @@
           "schemaVersion": 1,
           "locale": "en",
           "itemCount": 3,
-          "digest": "7b98cca945197055753ef8b4874e9f99e0bca48cc72848798699a0b443819c9d"
+          "digest": "7b98cca945197055753ef8b4874e9f99e0bca48cc72848798699a0b443819c9d",
+          "availableLocales": [
+            "en",
+            "ms"
+          ]
         }
       ]
     },
@@ -299,7 +351,8 @@
       "404",
       "400",
       "503",
-      "500"
+      "500",
+      "422"
     ],
     "status": 200,
     "body": {
@@ -2552,6 +2605,7 @@
       "items": [
         {
           "attemptId": "fdc46b89-c0ee-561f-89d4-019ad7b1754e",
+          "contextId": "a4da6f23-3d2d-5148-8c40-7a0787a3bb9b",
           "activityId": "object-recognition",
           "activityVersion": 1,
           "state": "completed",
@@ -2616,12 +2670,81 @@
       "finishedWithSkipsCount": 0,
       "endedEarlyCount": 0,
       "rewardCount": 1,
-      "completionRate": 1,
+      "completionRate": 0.333333,
       "firstCorrectRate": 1,
       "responseCoverage": 1,
       "resolutionRate": 1,
       "adultAssistance": "UNKNOWN",
-      "otherDeviceSyncState": "UNKNOWN"
+      "otherDeviceSyncState": "UNKNOWN",
+      "plannedActivityCount": 3,
+      "completedActivityCount": 1,
+      "unstartedActivityCount": 2,
+      "sessionCompletionRate": 0.333333
+    },
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "listStudentContexts",
+    "method": "GET",
+    "path": "/students/{studentId}/contexts",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "contextId": "a4da6f23-3d2d-5148-8c40-7a0787a3bb9b",
+          "status": "CLOSED",
+          "planRevisionId": "3cd2bdf3-207f-50e2-b0a6-4fa11851d517",
+          "language": "en",
+          "activatedAt": "2026-10-14T23:59:30.000Z",
+          "closedAt": "2026-10-15T00:00:20.000Z",
+          "plannedActivityCount": 3,
+          "completedActivityCount": 1,
+          "unstartedActivityCount": 2,
+          "activities": [
+            {
+              "position": 1,
+              "activityId": "object-recognition",
+              "activityVersion": 1,
+              "title": "Everyday objects",
+              "status": "completed",
+              "attemptId": "fdc46b89-c0ee-561f-89d4-019ad7b1754e",
+              "occurredAt": "2026-10-15T00:00:05.000Z"
+            },
+            {
+              "position": 2,
+              "activityId": "quantity-one-five",
+              "activityVersion": 1,
+              "title": "Count one to five",
+              "status": "unstarted",
+              "attemptId": null,
+              "occurredAt": null
+            },
+            {
+              "position": 3,
+              "activityId": "daily-sequences",
+              "activityVersion": 1,
+              "title": "Daily sequences",
+              "status": "unstarted",
+              "attemptId": null,
+              "occurredAt": null
+            }
+          ]
+        }
+      ],
+      "page": 0,
+      "pageSize": 20,
+      "total": 1
     },
     "headers": {},
     "request": null
@@ -2646,6 +2769,8 @@
     "body": {
       "mode": "TEACHER",
       "teacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+      "username": "demo-a",
+      "displayName": "Teacher Demo A",
       "expiresAt": "2099-01-01T00:00:00Z"
     },
     "headers": {},

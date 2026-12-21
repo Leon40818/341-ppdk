@@ -8,6 +8,7 @@ export const scenarioNames = [
   '409',
   '412',
   '422',
+  '429',
   '503',
   'network-error',
 ] as const;
@@ -30,6 +31,7 @@ export type OperationFault =
   | '409'
   | '412'
   | '422'
+  | '429'
   | '503';
 const heldOperations = new Map<string, (() => void)[]>();
 export function holdOperation(operationId: string) {

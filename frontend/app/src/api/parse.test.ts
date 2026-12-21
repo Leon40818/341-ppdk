@@ -34,6 +34,10 @@ test('nullable report facts stay null while nonnullable receipts reject null', (
     firstCorrectRate: null,
     responseCoverage: null,
     resolutionRate: null,
+    plannedActivityCount: 0,
+    completedActivityCount: 0,
+    unstartedActivityCount: 0,
+    sessionCompletionRate: null,
   };
   expect(parseDto('Summary', summary)).toBe(summary);
   expect(() => parseDto('AttemptReceipt', { ...fixtures.putAttempt, replayed: null })).toThrow(

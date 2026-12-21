@@ -23,7 +23,7 @@ class LearningPlanTest {
     private final IActivityVersionRepository content=new IActivityVersionRepository(){
         public Optional<ActivityVersionAggregate> findByKey(ActivityKeyVO query){return query.equals(key)?Optional.of(activity()):Optional.empty();}
         public List<ActivityVersionAggregate> findAll(){return List.of(activity());}
-        public List<ActivitySummaryVO> findAllSummaries(){var a=activity();return List.of(new ActivitySummaryVO(a.key(),a.title(),a.type(),a.schemaVersion(),a.locale(),a.itemCount(),a.digest()));}
+        public List<ActivitySummaryVO> findAllSummaries(String locale){var a=activity();return List.of(new ActivitySummaryVO(a.key(),a.title(),a.type(),a.schemaVersion(),a.locale(),a.itemCount(),a.digest(),List.of("en","ms")));}
     };
     private final CurriculumServiceImpl service=new CurriculumServiceImpl(plans,content,Clock.fixed(now,ZoneOffset.UTC));
     @Test void absentReadIsVirtualAndNeverWrites(){
@@ -36,11 +36,21 @@ class LearningPlanTest {
         assertEquals(1,first.version());assertEquals(2,next.version());assertEquals(first.planId(),next.planId());
         assertNotEquals(first.revisionId(),next.revisionId());assertEquals(1,old.current().revisionNumber());assertEquals(2,plans.writes);
     }
-    @Test void staleUnknownDuplicateAndEmptyInputsDoNotWrite(){
+    @Test void staleUnknownDuplicateAndOversizedInputsDoNotWrite(){
         assertEquals("VERSION_MISMATCH",assertThrows(BusinessException.class,()->service.replacePlan(profile,1,List.of(key))).code());
         assertEquals("ACTIVITY_NOT_FOUND",assertThrows(BusinessException.class,()->service.replacePlan(profile,0,List.of(new ActivityKeyVO("missing",1)))).code());
         assertThrows(BusinessException.class,()->service.replacePlan(profile,0,List.of(key,new ActivityKeyVO("demo",2))));
-        assertThrows(BusinessException.class,()->service.replacePlan(profile,0,List.of()));assertEquals(0,plans.writes);
+        assertThrows(BusinessException.class,()->service.replacePlan(profile,0,List.of(
+                new ActivityKeyVO("a",1),new ActivityKeyVO("b",1),new ActivityKeyVO("c",1),new ActivityKeyVO("d",1))));
+        assertEquals(0,plans.writes);
+    }
+    @Test void clearingSavedPlanAppendsEmptyRevisionAndBlocksExecution(){
+        var first=service.replacePlan(profile,0,List.of(key));
+        var cleared=service.replacePlan(profile,1,List.of());
+        assertEquals(2,cleared.version());assertEquals(first.planId(),cleared.planId());
+        assertNotEquals(first.revisionId(),cleared.revisionId());assertEquals(List.of(),cleared.entries());
+        assertEquals("CONTEXT_STALE",assertThrows(BusinessException.class,
+                ()->service.requireCurrentExecutablePlan(profile,cleared.revisionId(),profile.version())).code());
     }
     @Test void archivedStudentCannotReplaceEvenEmptyPlan(){
         var archived=new OwnedStudentSnapshotVO(profile.id(),profile.ownerTeacherId(),profile.alias(),profile.avatarKey(),profile.settings(),true,2);
@@ -55,6 +65,17 @@ class LearningPlanTest {
     @Test void studentAliasesRejectUnrepresentableDatabaseText(){
         for(String bad:List.of("a\u0000b","\ud800","\udc00"))assertThrows(BusinessException.class,()->
                 edu.usm.ppdk.domain.identity.model.aggregate.StudentProfileAggregate.create(student,profile.ownerTeacherId(),bad,profile.avatarKey(),profile.settings(),now));
+    }
+    @Test void retiredActivityVersionIsRejectedByReplacePlan(){
+        var retiredKey=new ActivityKeyVO("asas-komunikasi-ms",1);
+        IActivityVersionRepository retiredRepo=new IActivityVersionRepository(){
+            public Optional<ActivityVersionAggregate> findByKey(ActivityKeyVO query){return query.equals(retiredKey)?Optional.of(activity()):Optional.empty();}
+            public boolean isRetired(ActivityKeyVO query){return query.equals(retiredKey);}
+            public List<ActivityVersionAggregate> findAll(){return List.of();}
+            public List<ActivitySummaryVO> findAllSummaries(String locale){return List.of();}
+        };
+        var svc=new CurriculumServiceImpl(new PlanDouble(),retiredRepo,Clock.fixed(now,ZoneOffset.UTC));
+        assertEquals("VALIDATION_FAILED",assertThrows(BusinessException.class,()->svc.replacePlan(profile,0,List.of(retiredKey))).code());
     }
     private ActivityVersionAggregate activity(){
         String image="/content/demo/v1/a.svg",audio="/content/demo/v1/a.wav",hash="0".repeat(64);

@@ -44,4 +44,39 @@ public final class CurriculumSeedCaseImpl implements ICurriculumSeedCase {
             return decoded.size();
         });
     }
+
+    public int seedLocalizations(List<String> definitions, boolean dryRun, boolean skipMissingParents) {
+        return transactions.execute(() -> {
+            var decoded = definitions.stream().map(content::decodeAndVerify).toList();
+            var batch = new java.util.HashMap<String, String>();
+            for (var value : decoded) {
+                String batchKey = value.key().id() + "@" + value.key().version() + ":" + value.locale();
+                var prior = batch.putIfAbsent(batchKey, value.digest());
+                if (prior != null && !prior.equals(value.digest())) {
+                    throw new BusinessException("CONTENT_VERSION_CONFLICT", "Localization batch repeats a locale with different content");
+                }
+            }
+            int persisted = 0;
+            for (var value : decoded) {
+                var parent = versions.findByKey(value.key());
+                if (parent.isEmpty()) {
+                    if (skipMissingParents) continue;
+                    throw new BusinessException("ACTIVITY_NOT_FOUND", "Parent activity version is missing for localization");
+                }
+                if (!parent.get().type().equals(value.type()) || parent.get().schemaVersion() != value.schemaVersion()
+                        || parent.get().itemCount() != value.itemCount()) {
+                    throw BusinessException.invalid("items", "Localized activity structure disagrees with parent version");
+                }
+                var existing = versions.findByKeyAndLocale(value.key(), value.locale());
+                if (existing.isPresent() && !existing.get().digest().equals(value.digest())) {
+                    throw new BusinessException("CONTENT_VERSION_CONFLICT", "Existing localization has different immutable content");
+                }
+                if (!dryRun) {
+                    imports.insertLocalizationImmutable(value, clock.instant().truncatedTo(ChronoUnit.MILLIS));
+                }
+                persisted++;
+            }
+            return persisted;
+        });
+    }
 }

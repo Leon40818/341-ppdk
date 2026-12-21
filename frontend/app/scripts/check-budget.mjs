@@ -29,7 +29,7 @@ function checkPrecacheManifest(dir, files) {
   const actual = [...manifest.assets].sort();
   if (JSON.stringify(expected) !== JSON.stringify(actual))
     throw new Error('precache-manifest.json does not match emitted assets in ' + dir);
-  for (const required of ['LearnerArea', 'AdultHelp', 'parse']) {
+  for (const required of ['LearnerArea', 'AdultHelp', 'parse', 'ReportCharts']) {
     if (!actual.some((asset) => asset.includes(required)))
       throw new Error(`Missing lazy chunk ${required} in ${dir}/precache-manifest.json`);
   }
@@ -60,7 +60,8 @@ function measureDir(dir, includeMockSplit) {
 
 const limits = {
   entryJs: 120 * 1024,
-  appJs: 300 * 1024,
+  // Includes the lazy-loaded ReportCharts (recharts) async analytics chunk while keeping entryJs tight.
+  appJs: 340 * 1024,
   mockToolingJs: 220 * 1024,
   css: 50 * 1024,
 };

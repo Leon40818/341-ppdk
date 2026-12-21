@@ -8,14 +8,16 @@ import { Notice } from '../../components/ui';
 export function QuickPreview({
   activityId,
   version,
+  locale,
   returnTo,
 }: {
   activityId: string;
   version: number;
+  locale?: 'en' | 'ms';
   returnTo?: string;
 }) {
-  const result = useQuery(`quick:${activityId}:${version}`, () =>
-    api.activity(activityId, version),
+  const result = useQuery(`quick:${activityId}:${version}:${locale ?? 'default'}`, () =>
+    api.activity(activityId, version, locale),
   );
   return (
     <>

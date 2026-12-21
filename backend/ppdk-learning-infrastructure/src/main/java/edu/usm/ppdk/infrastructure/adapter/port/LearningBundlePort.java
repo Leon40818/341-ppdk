@@ -34,34 +34,53 @@ public final class LearningBundlePort implements ILearningBundlePort {
     public LearningBundleVO freeze(PrepareContextCommandEntity command, OwnedStudentSnapshotVO profile, ExecutablePlanVO plan) {
         var student = new StudentDisplayVO(profile.id(), profile.alias(), profile.avatarKey(), profile.ownerTeacherId());
         var initial = new LearningBundleVO(command.contextId(), student, profile.settings(), plan.revisionId(), plan.activities(), "0".repeat(64));
-        return new LearningBundleVO(initial.contextId(), initial.student(), initial.settings(), initial.planRevisionId(), initial.activities(), digest(initial));
+        return new LearningBundleVO(initial.contextId(), initial.student(), initial.settings(), initial.planRevisionId(), initial.activities(), digest(initial, true));
     }
     public String write(LearningBundleVO value) {
-        if (!digest(value).equals(value.bundleDigest())) throw new IllegalStateException("Bundle digest does not match snapshot");
-        return json.writeValueAsString(body(value, true));
+        if (!digest(value, true).equals(value.bundleDigest())) throw new IllegalStateException("Bundle digest does not match snapshot");
+        return json.writeValueAsString(body(value, true, true));
     }
     public LearningBundleVO read(String text) {
         var map = object(json.readValue(text, Object.class));
         fields(map, "contextId", "bundleVersion", "bundleDigest", "student", "settings", "planRevisionId", "activities");
         if (number(map, "bundleVersion") != 1) throw invalid();
         var student = object(map.get("student")); fields(student, "id", "alias", "avatarKey", "ownerTeacherId");
-        var settings = object(map.get("settings")); fields(settings, "optionCount", "soundEnabled", "celebrationEnabled", "rewardKind");
+        var settings = object(map.get("settings"));
+        boolean hasLanguage;
+        if (settings.keySet().equals(Set.of("optionCount", "soundEnabled", "celebrationEnabled", "rewardKind", "language"))) {
+            hasLanguage = true;
+        } else if (settings.keySet().equals(Set.of("optionCount", "soundEnabled", "celebrationEnabled", "rewardKind"))) {
+            hasLanguage = false;
+        } else {
+            throw invalid();
+        }
+        String language = hasLanguage ? text(settings, "language") : "en";
         var value = new LearningBundleVO(new ContextId(uuid(map, "contextId")),
                 new StudentDisplayVO(new StudentId(uuid(student, "id")), text(student, "alias"), AvatarKeyVO.valueOf(text(student, "avatarKey")), new TeacherId(uuid(student, "ownerTeacherId"))),
-                new SupportSettingsVO(Math.toIntExact(number(settings, "optionCount")), bool(settings, "soundEnabled"), bool(settings, "celebrationEnabled"), RewardKindVO.valueOf(text(settings, "rewardKind"))),
+                new SupportSettingsVO(Math.toIntExact(number(settings, "optionCount")), bool(settings, "soundEnabled"), bool(settings, "celebrationEnabled"), RewardKindVO.valueOf(text(settings, "rewardKind")), language),
                 uuid(map, "planRevisionId"), array(map.get("activities")).stream().map(a -> activities.read(json.writeValueAsString(a))).toList(), text(map, "bundleDigest"));
-        if (!digest(value).equals(value.bundleDigest())) throw invalid();
+        if (!digest(value, hasLanguage).equals(value.bundleDigest())) throw invalid();
         return value;
     }
     public void verifyActivities(List<ActivityVersionAggregate> values) { values.forEach(resources::verify); }
     public void verifyResources(LearningBundleVO value) { verifyActivities(value.activities()); }
-    private String digest(LearningBundleVO value) { return ActivityDefinitionCodec.sha256(json.writeValueAsString(body(value, false)).getBytes(StandardCharsets.UTF_8)); }
-    private Map<String, Object> body(LearningBundleVO value, boolean includeDigest) {
+    private String digest(LearningBundleVO value, boolean includeLanguage) {
+        return ActivityDefinitionCodec.sha256(json.writeValueAsString(body(value, false, includeLanguage)).getBytes(StandardCharsets.UTF_8));
+    }
+    private Map<String, Object> body(LearningBundleVO value, boolean includeDigest, boolean includeLanguage) {
         var map = new TreeMap<String, Object>(); var student = value.student(); var settings = value.settings();
         map.put("contextId", value.contextId().value().toString()); map.put("bundleVersion", 1);
         if (includeDigest) map.put("bundleDigest", value.bundleDigest());
         map.put("student", new TreeMap<>(Map.of("id", student.id().value().toString(), "alias", student.alias(), "avatarKey", student.avatarKey().name(), "ownerTeacherId", student.ownerTeacherId().value().toString())));
-        map.put("settings", new TreeMap<>(Map.of("optionCount", settings.optionCount(), "soundEnabled", settings.soundEnabled(), "celebrationEnabled", settings.celebrationEnabled(), "rewardKind", settings.rewardKind().name())));
+        var settingsMap = new TreeMap<String, Object>();
+        settingsMap.put("optionCount", settings.optionCount());
+        settingsMap.put("soundEnabled", settings.soundEnabled());
+        settingsMap.put("celebrationEnabled", settings.celebrationEnabled());
+        settingsMap.put("rewardKind", settings.rewardKind().name());
+        if (includeLanguage) {
+            settingsMap.put("language", settings.language());
+        }
+        map.put("settings", settingsMap);
         map.put("planRevisionId", value.planRevisionId().toString());
         map.put("activities", value.activities().stream().map(a -> json.readValue(activities.write(a), Map.class)).toList());
         return map;

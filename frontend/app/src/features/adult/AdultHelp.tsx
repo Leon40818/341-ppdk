@@ -3,16 +3,39 @@ import { api, ApiError, formatRetryWait } from '../../api/client';
 import { useQuery } from '../../api/useQuery';
 import type { Session, SessionSink } from '../../api/types';
 import { Button } from '../../components/Button';
+import { Icon } from '../../components/Icon';
 import { PageFrame } from '../../components/PageFrame';
-import { Avatar, Dialog, Notice, Panel } from '../../components/ui';
+import {
+  Avatar,
+  Dialog,
+  FieldValidationCallout,
+  Notice,
+  Panel,
+  PasswordInput,
+} from '../../components/ui';
 import { navigate } from '../../routes/navigation';
 import { allLocal, saveLocal, type LocalContext } from '../../storage/database';
 import {
-  adultContextKey,
+  clearAdultHelpState,
   closeLearningContext,
+  markResumedAttempt,
+  readAdultPauseMeta,
   reconcileClosedContext,
+  sanitizeLearnerReturnPath,
+  type AdultOriginReason,
 } from '../../storage/session-handover';
 import type { Draft } from '../learning/draft';
+import { replayAttempt } from '../learning/evidence';
+import { resolveBundleLocale } from '../learning/learner-copy';
+import { localeBadge, localeLabel } from '../shared/ActivityPresentation';
+
+const originLabels: Record<AdultOriginReason, string> = {
+  attempt_pause: 'Opened from paused activity',
+  plan: 'Opened from activity plan',
+  result: 'Opened after activity result',
+  all_ended: 'All planned activities have ended',
+  recovery: 'Opened from session check',
+};
 
 export function AdultHelp({
   local,
@@ -30,6 +53,7 @@ export function AdultHelp({
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string }>({});
   const [unknown, setUnknown] = useState(
     !!local.closeUnknown &&
       session.mode === 'TEACHER' &&
@@ -39,6 +63,7 @@ export function AdultHelp({
   const [checkingClose, setCheckingClose] = useState(!!local.closeUnknown);
   const [confirm, setConfirm] = useState(false);
   const [phase, setPhase] = useState('');
+  const usernameInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
   const ownerHeading = useRef<HTMLHeadingElement>(null);
   const drafts = useQuery('adult-drafts:' + local.info.contextId, async () =>
@@ -46,7 +71,42 @@ export function AdultHelp({
       (draft) => draft.envelope.contextId === local.info.contextId,
     ),
   );
+  const pauseMetaQuery = useQuery('adult-pause-meta:' + local.info.contextId, () =>
+    readAdultPauseMeta(local.info.contextId),
+  );
   const owner = session.mode === 'TEACHER' && session.teacherId === local.info.ownerTeacherId;
+  const learner = session.mode === 'LEARNER' && session.contextId === local.info.contextId;
+  const ended = local.bundle.activities.filter((activity) =>
+    drafts.data?.some(
+      (draft) =>
+        draft.terminal &&
+        draft.envelope.activityId === activity.id &&
+        draft.envelope.activityVersion === activity.version,
+    ),
+  ).length;
+  const completedCount = local.bundle.activities.filter((activity) => {
+    const terminalDraft = drafts.data?.find(
+      (draft) =>
+        draft.terminal &&
+        draft.envelope.activityId === activity.id &&
+        draft.envelope.activityVersion === activity.version,
+    );
+    if (!terminalDraft || terminalDraft.envelope.endReason !== 'FINISHED') return false;
+    try {
+      return (
+        replayAttempt(activity, terminalDraft.envelope, local.bundle.settings).state === 'completed'
+      );
+    } catch {
+      return false;
+    }
+  }).length;
+  const allEnded = ended === local.bundle.activities.length;
+  const [verifyOpen, setVerifyOpen] = useState(!learner || allEnded || Boolean(local.closeUnknown));
+  useEffect(() => {
+    if (!learner || allEnded || Boolean(error) || unknown || checkSessionSuggested) {
+      setVerifyOpen(true);
+    }
+  }, [learner, allEnded, error, unknown, checkSessionSuggested]);
   const previousOwner = useRef(owner);
   useEffect(() => {
     if (owner && !previousOwner.current) {
@@ -61,29 +121,51 @@ export function AdultHelp({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      setPassword('');
+      setShowPassword(false);
     };
   }, []);
-  const learner = session.mode === 'LEARNER' && session.contextId === local.info.contextId;
-  const ended = local.bundle.activities.filter((activity) =>
-    drafts.data?.some(
-      (draft) =>
-        draft.terminal &&
-        draft.envelope.activityId === activity.id &&
-        draft.envelope.activityVersion === activity.version,
-    ),
-  ).length;
-  const allEnded = ended === local.bundle.activities.length;
+
+  const pauseMeta = pauseMetaQuery.data;
+  const activeDraft = drafts.data?.find((d) => !d.terminal);
+  const activeActivity = activeDraft
+    ? local.bundle.activities.find((a) => a.id === activeDraft.envelope.activityId)
+    : undefined;
+  const currentActivityTitle = pauseMeta?.activityTitle ?? activeActivity?.title;
+  const currentItemIndex =
+    pauseMeta?.itemIndex ?? (activeDraft ? activeDraft.index + 1 : undefined);
+  const currentItemCount = pauseMeta?.itemCount ?? activeActivity?.itemCount;
+  const returnPath = sanitizeLearnerReturnPath(
+    pauseMeta?.returnPath ??
+      (activeDraft ? '/learn/attempt/' + activeDraft.envelope.attemptId : '/learn'),
+  );
+  let fallbackOrigin: AdultOriginReason = 'plan';
+  if (allEnded) fallbackOrigin = 'all_ended';
+  else if (activeDraft) fallbackOrigin = 'attempt_pause';
+  const originReason: AdultOriginReason = pauseMeta?.originReason ?? fallbackOrigin;
+  const bundleLang = resolveBundleLocale(local.bundle);
 
   async function verify() {
     if (busy) return;
+    const nextFieldErrors: { username?: string; password?: string } = {};
+    if (!username.trim()) nextFieldErrors.username = "Enter the original teacher's username.";
+    if (!password) nextFieldErrors.password = "Enter the teacher's password to verify.";
+    if (nextFieldErrors.username || nextFieldErrors.password) {
+      setFieldErrors(nextFieldErrors);
+      if (nextFieldErrors.username) usernameInput.current?.focus();
+      else passwordInput.current?.focus();
+      return;
+    }
     setBusy(true);
     setError('');
+    setFieldErrors({});
     setCheckSessionSuggested(false);
     try {
       const checked = learner
-        ? await api.teacherSession(local.info.contextId, { username, password })
-        : await api.login({ username, password });
+        ? await api.teacherSession(local.info.contextId, { username: username.trim(), password })
+        : await api.login({ username: username.trim(), password });
       setPassword('');
+      setShowPassword(false);
       await onSession(checked);
       if (checked.mode !== 'TEACHER' || checked.teacherId !== local.info.ownerTeacherId) {
         setUnknown(false);
@@ -96,6 +178,7 @@ export function AdultHelp({
       setUnknown(!!local.closeUnknown);
     } catch (failure) {
       setPassword('');
+      setShowPassword(false);
       if (!(failure instanceof ApiError) || failure.status >= 500) {
         setUnknown(true);
         setCheckSessionSuggested(true);
@@ -177,9 +260,11 @@ export function AdultHelp({
       if (checked.mode !== 'LEARNER' || checked.contextId !== local.info.contextId)
         throw new Error('This learning identity is unconfirmed. Check the current session.');
       await onSession(checked);
-      await saveLocal(adultContextKey, null);
+      await clearAdultHelpState();
+      const attemptMatch = returnPath.match(/^\/learn\/attempt\/([^/?#]+)$/);
+      if (attemptMatch) markResumedAttempt(attemptMatch[1]);
       onClearAdult?.();
-      navigate('/learn', true);
+      navigate(returnPath, true);
     } catch (failure) {
       setUnknown(!(failure instanceof ApiError) || failure.status >= 500);
       setError(failure instanceof Error ? failure.message : 'Resume could not be confirmed.');
@@ -262,22 +347,65 @@ export function AdultHelp({
   return (
     <PageFrame className="adult-help-page">
       <Panel className="adult-help-card">
-        <div className="adult-context-strip">
-          <Avatar avatarKey={local.bundle.student.avatarKey} large />
-          <div>
-            <p className="eyebrow">THIS LEARNING DEVICE</p>
-            <h1>{local.bundle.student.alias}</h1>
+        <section className="adult-pause-summary" aria-label="Paused learning summary">
+          <div className="adult-context-strip">
+            <Avatar avatarKey={local.bundle.student.avatarKey} large />
+            <div className="grow">
+              <p className="eyebrow">PAUSED LEARNING SESSION</p>
+              <div className="activity-row-heading">
+                <h1>{local.bundle.student.alias}</h1>
+                <span
+                  className="badge locale-badge"
+                  aria-label={`Language: ${localeLabel(bundleLang)}`}
+                >
+                  {localeBadge(bundleLang)}
+                </span>
+              </div>
+              <p className="muted adult-origin-reason">{originLabels[originReason]}</p>
+            </div>
           </div>
-        </div>
-        <p className="adult-save-status">
-          Learning is paused. Previously saved work stays on this device.
-        </p>
+          <dl className="adult-pause-facts">
+            <div>
+              <dt>Current place</dt>
+              <dd>
+                {(() => {
+                  if (currentActivityTitle) {
+                    if (currentItemIndex !== undefined && currentItemCount !== undefined) {
+                      return `${currentActivityTitle} · Question ${currentItemIndex} of ${currentItemCount}`;
+                    }
+                    return currentActivityTitle;
+                  }
+                  return allEnded ? 'All planned activities finished' : 'Activity plan board';
+                })()}
+              </dd>
+            </div>
+            <div>
+              <dt>Session progress</dt>
+              <dd>
+                {completedCount} completed · {ended} ended of {local.bundle.activities.length}{' '}
+                planned
+              </dd>
+            </div>
+          </dl>
+          <p className="adult-save-status">
+            Learning is paused. Previously saved work stays on this device.
+          </p>
+          {!owner && learner && !unknown && !allEnded && (
+            <div className="adult-direct-return">
+              <Button disabled={busy} onClick={() => void returnToLearning()}>
+                Back to learning
+              </Button>
+            </div>
+          )}
+        </section>
+
         {error && (
           <Notice id="adult-error" title="Action not confirmed" tone="warning" live="alert">
             {error}
           </Notice>
         )}
         {phase && <p role="status">{phase}</p>}
+
         {owner ? (
           <>
             <p className="eyebrow">VERIFIED TEACHER</p>
@@ -310,7 +438,7 @@ export function AdultHelp({
                   disabled={drafts.loading || !!drafts.error}
                   onClick={() => void returnToLearning()}
                 >
-                  Resume learning
+                  Return to learning
                 </Button>
               )}
               {!unknown && (
@@ -333,16 +461,23 @@ export function AdultHelp({
             </div>
             {!unknown && (
               <p className="muted">
-                Finish saves unfinished practices and closes this session. The report opens next;
-                uploads may appear shortly.
+                Finishing closes this session and opens the student’s progress report.
               </p>
             )}
           </>
         ) : (
-          <>
-            <h2>Ask your teacher for help</h2>
-            <p>The original teacher must verify online. Other learning devices stay active.</p>
+          <details
+            className="disclosure adult-verify-disclosure"
+            open={verifyOpen}
+            onToggle={(event) => setVerifyOpen(event.currentTarget.open)}
+          >
+            <summary>Verify as teacher to end session or manage settings</summary>
+            <p className="muted">Sign in as the teacher who started this session.</p>
             <form
+              method="post"
+              noValidate
+              autoComplete="off"
+              data-form-type="other"
               onSubmit={(event) => {
                 event.preventDefault();
                 void verify();
@@ -350,43 +485,83 @@ export function AdultHelp({
             >
               <div className="field">
                 <label htmlFor="adult-username">Username</label>
-                <input
-                  id="adult-username"
-                  required
-                  aria-required="true"
-                  value={username}
-                  disabled={busy || unknown}
-                  autoComplete="username"
-                  aria-invalid={Boolean(error)}
-                  aria-describedby={error ? 'adult-error' : undefined}
-                  onChange={(event) => setUsername(event.target.value)}
-                />
+                <div className="input-with-icon">
+                  <span className="input-icon" aria-hidden="true">
+                    <Icon name="student" size={24} />
+                  </span>
+                  <input
+                    id="adult-username"
+                    name="adult-verify-id"
+                    ref={usernameInput}
+                    required
+                    value={username}
+                    disabled={busy || unknown}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
+                    aria-invalid={Boolean(fieldErrors.username || error)}
+                    aria-describedby={
+                      [
+                        fieldErrors.username ? 'adult-username-error' : '',
+                        error ? 'adult-error' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ') || undefined
+                    }
+                    onChange={(event) => {
+                      setUsername(event.target.value);
+                      if (fieldErrors.username)
+                        setFieldErrors((prev) => ({ ...prev, username: undefined }));
+                      if (error) setError('');
+                    }}
+                  />
+                </div>
+                <FieldValidationCallout id="adult-username-error" message={fieldErrors.username} />
               </div>
               <div className="field">
                 <label htmlFor="adult-password">Password</label>
-                <input
+                <span id="adult-password-hint" className="field-hint muted">
+                  Type password directly; paste is disabled on shared devices.
+                </span>
+                <PasswordInput
                   id="adult-password"
+                  name="adult-verify-secret"
                   ref={passwordInput}
                   required
-                  aria-required="true"
-                  type={showPassword ? 'text' : 'password'}
+                  visible={showPassword}
+                  onVisibleChange={setShowPassword}
+                  toggleLabel="Show password"
                   value={password}
                   disabled={busy || unknown}
-                  autoComplete="current-password"
-                  aria-invalid={Boolean(error)}
-                  aria-describedby={error ? 'adult-error' : undefined}
-                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="new-password"
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
+                  data-form-type="other"
+                  onPaste={(event) => event.preventDefault()}
+                  onDrop={(event) => event.preventDefault()}
+                  aria-invalid={Boolean(fieldErrors.password || error)}
+                  aria-describedby={[
+                    'adult-password-hint',
+                    fieldErrors.password ? 'adult-password-error' : '',
+                    error ? 'adult-error' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    if (fieldErrors.password)
+                      setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                    if (error) setError('');
+                  }}
                 />
+                <FieldValidationCallout id="adult-password-error" message={fieldErrors.password} />
               </div>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={showPassword}
-                  disabled={busy || unknown}
-                  onChange={(event) => setShowPassword(event.target.checked)}
-                />
-                Show password
-              </label>
               <div className="adult-actions">
                 {unknown ? (
                   <Button pending={busy} onClick={() => void checkIdentity()}>
@@ -408,18 +583,18 @@ export function AdultHelp({
                     )}
                   </>
                 )}
-                {learner && !unknown && (
+                {learner && !unknown && allEnded && (
                   <Button
                     variant="secondary"
                     disabled={busy}
                     onClick={() => void returnToLearning()}
                   >
-                    Back to activities
+                    Back to learning
                   </Button>
                 )}
               </div>
             </form>
-          </>
+          </details>
         )}
       </Panel>
       {confirm && (

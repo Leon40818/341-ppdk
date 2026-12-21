@@ -73,6 +73,10 @@ export const Cmp13ZeroDenominator: Story = {
           firstCorrectRate: null,
           responseCoverage: null,
           resolutionRate: null,
+          plannedActivityCount: 0,
+          completedActivityCount: 0,
+          unstartedActivityCount: 0,
+          sessionCompletionRate: null,
         }}
       />
     </PageFrame>
@@ -98,7 +102,7 @@ export const Cmp16DeviceSync: Story = {
     <PageFrame className="teacher-main">
       <Identity
         title="This device’s sync"
-        subtitle="Current teacher · This browser only · Other devices unknown"
+        subtitle="Review open device sessions and upload saved practices."
       />
       <DeviceSyncStatus
         counts={{ pending: 2, sending: 1, synced: 3, needs_auth: 1, conflict: 1, invalid: 1 }}

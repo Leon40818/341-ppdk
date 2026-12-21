@@ -1,4 +1,3 @@
-import { isMock } from '../config/runtime';
 import { PageFrame } from './PageFrame';
 import type { ReactNode } from 'react';
 import { Popover } from './ui';
@@ -8,6 +7,8 @@ export function TeacherShell({
   active = 'Students',
   onLogout,
   expiresAt,
+  username,
+  displayName,
   logoutDisabled = false,
   logoutPending = false,
 }: {
@@ -15,6 +16,8 @@ export function TeacherShell({
   active?: string;
   onLogout: () => void;
   expiresAt?: string;
+  username?: string;
+  displayName?: string;
   logoutDisabled?: boolean;
   logoutPending?: boolean;
 }) {
@@ -23,6 +26,7 @@ export function TeacherShell({
     { label: 'Activities', href: '/teacher/activities' },
     { label: 'Sync', href: '/teacher/sync' },
   ];
+  const teacherLabel = displayName?.trim() || username?.trim() || 'Teacher';
   return (
     <>
       <a className="skip-link" href="#main">
@@ -44,8 +48,35 @@ export function TeacherShell({
           ))}
         </nav>
         <div className="account">
-          <Popover label="Teacher session" surfaceId="S-01" icon="teacher" showLabel>
-            <p>{isMock ? 'Mock teacher session' : 'Teacher session'}</p>
+          <Popover
+            label={teacherLabel}
+            ariaLabel={`${teacherLabel} · Teacher session`}
+            title={teacherLabel}
+            surfaceId="S-01"
+            icon="teacher"
+            showLabel
+            labelTestId="teacher-display-name"
+            actions={
+              <Button
+                variant="secondary"
+                disabled={logoutDisabled}
+                pending={logoutPending}
+                onClick={(event) => {
+                  const menu = event.currentTarget.closest('details');
+                  if (menu) menu.open = false;
+                  onLogout();
+                }}
+              >
+                Sign out
+              </Button>
+            }
+          >
+            <p className="teacher-session-identity">
+              <strong>{teacherLabel}</strong>
+              {username && displayName?.trim() ? (
+                <span className="muted"> (@{username})</span>
+              ) : null}
+            </p>
             <p>
               Session expires:{' '}
               {expiresAt ? (
@@ -54,26 +85,12 @@ export function TeacherShell({
                     dateStyle: 'medium',
                     timeStyle: 'short',
                     timeZone: 'Asia/Kuala_Lumpur',
-                  }).format(new Date(expiresAt))}{' '}
-                  (UTC+8)
+                  }).format(new Date(expiresAt))}
                 </time>
               ) : (
-                'Unknown in this preview'
+                'Active'
               )}
             </p>
-            <p className="muted">Signing out keeps saved learning records on this device.</p>
-            <Button
-              variant="secondary"
-              disabled={logoutDisabled}
-              pending={logoutPending}
-              onClick={(event) => {
-                const menu = event.currentTarget.closest('details');
-                if (menu) menu.open = false;
-                onLogout();
-              }}
-            >
-              Sign out
-            </Button>
           </Popover>
         </div>
       </header>
@@ -81,8 +98,8 @@ export function TeacherShell({
         {children}
       </PageFrame>
       <footer className="teacher-footer">
-        PPDK Learning{' '}
-        <span>{isMock ? 'Mock prototype · This browser only' : 'This browser only'}</span>
+        <span>PPDK Learning</span>
+        <span>Classroom workspace</span>
       </footer>
     </>
   );

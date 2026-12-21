@@ -23,6 +23,9 @@
 .actions {
   margin-top: var(--space-24);
 }
+.actions > .actions {
+  margin-top: 0;
+}
 .between {
   justify-content: space-between;
 }
@@ -30,7 +33,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: var(--space-24);
-  align-items: start;
+  align-items: stretch;
 }
 .teacher-footer {
   padding-block: 20px;
@@ -45,7 +48,7 @@
 }
 @media (max-width: 959px) {
   .two-column {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 639px) {

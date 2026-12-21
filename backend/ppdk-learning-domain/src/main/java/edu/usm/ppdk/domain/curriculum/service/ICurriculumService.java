@@ -11,8 +11,10 @@ import java.util.List;
 
 public interface ICurriculumService {
     List<ActivityVersionAggregate> listActivities();
-    List<ActivitySummaryVO> listActivitySummaries();
+    List<ActivitySummaryVO> listActivitySummaries(String locale);
+    default List<ActivitySummaryVO> listActivitySummaries() { return listActivitySummaries("en"); }
     ActivityVersionAggregate readActivity(ActivityKeyVO key);
+    ActivityVersionAggregate readActivity(ActivityKeyVO key, String locale);
     PlanViewVO readCurrentPlan(StudentId student);
     PlanViewVO replacePlan(OwnedStudentSnapshotVO lockedStudent, long expectedVersion, List<ActivityKeyVO> entries);
     ExecutablePlanVO requireCurrentExecutablePlan(OwnedStudentSnapshotVO lockedStudent, java.util.UUID revisionId, long profileVersion);

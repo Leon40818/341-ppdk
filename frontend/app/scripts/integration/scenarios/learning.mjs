@@ -26,7 +26,7 @@ export async function prepareHandover(
         new URL(response.url()).pathname === '/api/v1/learning-contexts' &&
         response.request().method() === 'POST',
     ),
-    page.getByRole('button', { name: 'Prepare resources', exact: true }).click(),
+    page.getByRole('button', { name: 'Prepare learning', exact: true }).click(),
   ]);
   const info = await prepared.json();
   h.check(
@@ -36,16 +36,17 @@ export async function prepareHandover(
   result.synthetic.contextId = info.contextId;
   if (corruptResource) {
     await expect(page.getByText('Not ready yet', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Start learning', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Retry checks', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start learning', exact: true })).toHaveCount(0);
     h.check(
       'Observed consumer-injected corrupt bytes block readiness',
       corrupted > 0,
       'Browser fault injection only; provider resource is separately verified valid.',
     );
     await page.context().unroute(resource, corrupt);
-    await page.getByRole('button', { name: 'Check resources again', exact: true }).click();
+    await page.getByRole('button', { name: 'Retry checks', exact: true }).click();
   }
-  await expect(page.getByText('Ready to hand over', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start learning', exact: true })).toBeEnabled();
   const bundle = await h.call('/api/v1/learning-contexts/' + info.contextId + '/bundle');
   h.check(
     'Bundle read uses the original frozen Context',
@@ -63,10 +64,12 @@ export async function prepareHandover(
     await page.context().route(h.options.browserOrigin + activatePath, loseAck);
   await page.getByRole('button', { name: 'Start learning', exact: true }).click();
   if (loseActivationAck) {
-    await expect(page.getByText('Handover unconfirmed', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Check session status', exact: true }),
+    ).toBeVisible();
     h.check('Actual committed activation acknowledgement was discarded', discarded);
     await page.context().unroute(h.options.browserOrigin + activatePath, loseAck);
-    await page.getByRole('button', { name: 'Check handover status', exact: true }).click();
+    await page.getByRole('button', { name: 'Check session status', exact: true }).click();
   }
   await expect(page.getByRole('heading', { name: 'Your activities', exact: true })).toBeVisible();
   const session = await h.call('/api/v1/auth/session');
@@ -83,14 +86,18 @@ export async function prepareHandover(
 
 async function beginPractice(h, activity) {
   h.step('actual_ui_engine_' + activity.type);
-  await h.page.getByRole('button', { name: `Start ${activity.title}`, exact: true }).click();
+  const startButton = h.page.getByRole('button', {
+    name: /^(Start activity|Next activity)$/,
+  });
+  await startButton.first().click();
   await h.expect(h.page).toHaveURL(/\/learn\/attempt\//);
   await h.expect(h.page.getByText('Saved on this device', { exact: true })).toBeVisible();
   return new URL(h.page.url()).pathname.split('/').at(-1);
 }
 
-async function nextItem(h) {
-  const next = h.page.getByRole('button', { name: 'Continue', exact: true });
+async function advanceItem(h, isLast) {
+  const label = isLast ? 'Finish activity' : 'Continue';
+  const next = h.page.getByRole('button', { name: label, exact: true });
   await h.expect(next).toBeEnabled();
   await next.click();
 }
@@ -103,25 +110,12 @@ async function selectAnswer(h, item, id) {
 async function finishPractice(h, id, title, confirmed = true) {
   await h.expect(h.page.getByRole('heading', { name: title, exact: true })).toBeVisible();
   if (confirmed) {
-    await h
-      .expect(h.page.getByText('The service has confirmed this record.', { exact: true }))
-      .toBeVisible();
+    await h.expect(h.page.getByText('Confirmed with service', { exact: true })).toBeVisible();
   } else {
-    await h
-      .expect(
-        h.page.getByText(
-          'Service confirmation is pending. An adult can check sync later. No need to wait here.',
-          { exact: true },
-        ),
-      )
-      .toBeVisible();
+    await h.expect(h.page.getByText('Saved on this device', { exact: true })).toBeVisible();
   }
   h.result.synthetic.attemptIds ??= [];
   h.result.synthetic.attemptIds.push(id);
-  await h.page.getByRole('button', { name: 'Done', exact: true }).click();
-  await h
-    .expect(h.page.getByRole('heading', { name: 'Your activities', exact: true }))
-    .toBeVisible();
 }
 
 export async function completedSelect(h, activity, confirmed = true) {
@@ -137,9 +131,9 @@ export async function completedSelect(h, activity, confirmed = true) {
     }
     if (index === 2) await h.page.getByRole('button', { name: 'Help', exact: true }).click();
     await selectAnswer(h, item, item.correctChoiceId);
-    if (index < activity.items.length - 1) await nextItem(h);
+    await advanceItem(h, index === activity.items.length - 1);
   }
-  await finishPractice(h, id, 'You finished!', confirmed);
+  await finishPractice(h, id, 'Activity completed', confirmed);
 }
 
 async function orderWithDemoAndSkip(h, activity) {
@@ -147,14 +141,17 @@ async function orderWithDemoAndSkip(h, activity) {
   const first = activity.items[0];
   for (const cardId of first.correctOrder) {
     const card = first.cards.find((candidate) => candidate.id === cardId);
-    await h.page.getByRole('button', { name: card.label, exact: true }).click();
+    await h.page
+      .getByRole('button', { name: `Add ${card.label} to the next step`, exact: true })
+      .click();
   }
   await h.page.getByRole('button', { name: 'Check', exact: true }).click();
-  await nextItem(h);
+  await advanceItem(h, false);
   await h.page.getByRole('button', { name: 'Help', exact: true }).click();
+  await h.page.getByRole('button', { name: 'More help', exact: true }).click();
   await h.page.getByRole('button', { name: 'Done with example', exact: true }).click();
-  await nextItem(h);
-  await h.page.getByRole('button', { name: 'Skip', exact: true }).click();
+  await advanceItem(h, false);
+  await h.page.getByRole('button', { name: 'Skip this question', exact: true }).click();
   await finishPractice(h, id, 'Finished with skips');
 }
 
@@ -163,16 +160,19 @@ async function stoppedSelect(h, activity) {
   const item = activity.items[0];
   await selectAnswer(h, item, item.choices.find((choice) => choice.id !== item.correctChoiceId).id);
   await h.page.getByRole('button', { name: 'Break', exact: true }).click();
-  await h.page.getByRole('button', { name: 'Stop for now', exact: true }).click();
-  await h.page.getByRole('button', { name: 'Save and stop', exact: true }).click();
-  await finishPractice(h, id, 'Saved for now');
+  await h.page.getByRole('button', { name: 'Stop this activity', exact: true }).click();
+  await h.page.getByRole('button', { name: 'Stop activity', exact: true }).click();
+  await finishPractice(h, id, 'Activity stopped');
 }
 
 export async function inspectReport(h) {
   const { page, expect, result } = h;
   h.step('ui_confirmed_report_and_original_detail');
   await page.goto(h.options.browserOrigin + '/teacher/students/' + result.synthetic.studentId);
-  await page.getByRole('link', { name: 'View progress', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Student workspace' })
+    .getByRole('link', { name: 'Progress', exact: true })
+    .click();
   await expect(page.getByRole('heading', { name: 'Progress', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Quick view\b/ })).toHaveCount(3);
   const base = '/api/v1/students/' + result.synthetic.studentId;
@@ -244,14 +244,48 @@ export async function inspectReport(h) {
     .getByRole('link', { name: 'Open full detail', exact: true })
     .click();
   await expect(page.getByRole('heading', { name: 'Practice detail', exact: true })).toBeVisible();
-  await expect(page.getByText('Occurred (UTC+8)', { exact: true })).toBeVisible();
-  await expect(page.getByText('Received (UTC+8)', { exact: true })).toBeVisible();
+  await expect(page.getByText('Completed', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Confirmed', { exact: true }).first()).toBeVisible();
 }
 
-export async function closeKnownContext(h, loseAck = false) {
+export async function verifyTeacherInAdultHelp(h, user = 'a') {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  h.step('adult_help_verify_teacher_' + user);
+  const ask = h.page.getByRole('button', { name: /^Ask teacher(?: to finish)?$/ });
+  if (await ask.count()) {
+    await ask.first().click();
+    await h.expect(h.page).toHaveURL(/\/learn\/teacher$/);
+  }
+  const disclosure = h.page.locator('details.adult-verify-disclosure');
+  if ((await disclosure.count()) && (await disclosure.getAttribute('open')) === null) {
+    await disclosure
+      .locator('summary', { hasText: 'Verify as teacher to end session or manage settings' })
+      .click();
+  }
+  await h.page.getByLabel('Username', { exact: true }).fill(`demo-${user}`);
+  const control = h.page.getByLabel('Password', { exact: true });
+  await control.waitFor({ state: 'visible' });
+  let password = JSON.parse(
+    fs.readFileSync(
+      path.join(h.options.backendRoot, '.verification/service/credentials.json'),
+      'utf8',
+    ),
+  )[`PPDK_DEMO_PASSWORD_${user.toUpperCase()}`];
+  if (typeof password !== 'string' || !password) throw new Error('Private input unavailable.');
+  try {
+    await control.fill(password);
+  } finally {
+    password = undefined;
+  }
+  await h.page.getByRole('button', { name: 'Verify teacher', exact: true }).click();
+  await h
+    .expect(h.page.getByRole('heading', { name: 'Continue or finish this session', exact: true }))
+    .toBeVisible();
+}
+
+export async function closeFromAdultHelp(h, loseAck = false) {
   h.step('ui_close_original_known_context');
-  await h.page.getByRole('link', { name: 'Sync', exact: true }).click();
-  await h.page.getByRole('button', { name: 'Close known handover', exact: true }).click();
   const closeUrl =
     h.options.browserOrigin +
     '/api/v1/learning-contexts/' +
@@ -263,16 +297,19 @@ export async function closeKnownContext(h, loseAck = false) {
     await route.abort('failed');
   });
   if (loseAck) await h.page.context().route(closeUrl, discard);
+  await h.page.getByRole('button', { name: 'Finish session…', exact: true }).click();
   await h.page
     .getByRole('dialog')
-    .getByRole('button', { name: 'Save locally and close', exact: true })
+    .getByRole('button', { name: 'Finish session', exact: true })
     .click();
   if (loseAck) {
-    await h.expect(h.page.getByRole('dialog')).toContainText('Closure unconfirmed');
+    await h
+      .expect(h.page.getByRole('heading', { name: 'Session closure not confirmed', exact: true }))
+      .toBeVisible();
     await h.page.context().unroute(closeUrl, discard);
     await h.page.getByRole('button', { name: 'Check closure status', exact: true }).click();
   }
-  await h.expect(h.page.getByRole('dialog')).toHaveCount(0);
+  await h.expect(h.page).toHaveURL(/\/progress\?sessionClosed=1$/);
   const closed = await h.call('/api/v1/learning-contexts/' + h.result.synthetic.contextId);
   h.check(
     'Known Context is actually CLOSED on the provider',
@@ -297,9 +334,8 @@ export async function run(h) {
     h,
     bundle.activities.find((activity) => activity.id === 'quantity-one-five'),
   );
-  await h.page.getByRole('button', { name: 'Teacher area', exact: true }).click();
-  await h.login();
+  await verifyTeacherInAdultHelp(h);
+  await closeFromAdultHelp(h);
   await inspectReport(h);
-  await closeKnownContext(h);
   await signOut(h);
 }

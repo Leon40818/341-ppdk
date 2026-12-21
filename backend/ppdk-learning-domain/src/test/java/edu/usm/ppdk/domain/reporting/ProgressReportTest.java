@@ -46,4 +46,12 @@ class ProgressReportTest {
         assertEquals(7,page.total());assertEquals(Integer.MAX_VALUE,page.page());assertThrows(UnsupportedOperationException.class,()->page.items().add(null));
         assertThrows(IllegalArgumentException.class,()->new AttemptPageVO(mutable,0,51,0));
     }
+    @Test void plannedSessionCompletionRateOverridesAttemptRatioWhenClosedSessionsExist() {
+        var oneOfThree=new ProgressSummaryVO(new CountsVO(5,5,5,5,0,0,0,0,0,0),1,0,0,1,Instant.EPOCH,3,1,2);
+        assertEquals(new BigDecimal("0.333333"),oneOfThree.sessionCompletionRate());
+        assertEquals(new BigDecimal("0.333333"),oneOfThree.completionRate());
+        var activeOnly=new ProgressSummaryVO(new CountsVO(5,5,5,5,0,0,0,0,0,0),1,1,0,1,Instant.EPOCH,0,0,0);
+        assertNull(activeOnly.sessionCompletionRate());
+        assertEquals(new BigDecimal("0.500000"),activeOnly.completionRate());
+    }
 }

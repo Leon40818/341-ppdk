@@ -48,7 +48,9 @@ public final class SessionAuthenticationFilter extends OncePerRequestFilter {
                         snapshot.session(), null, List.of(new SimpleGrantedAuthority("ROLE_" + mode))));
             }
             boolean publicAuth = request.getRequestURI().equals("/api/v1/auth/csrf")
-                    || request.getRequestURI().equals("/api/v1/auth/session") || request.getRequestURI().equals("/api/v1/auth/login");
+                    || request.getRequestURI().equals("/api/v1/auth/session")
+                    || request.getRequestURI().equals("/api/v1/auth/login")
+                    || request.getRequestURI().equals("/api/v1/auth/register");
             if (!publicAuth && !authenticated) throw new BusinessException("AUTH_REQUIRED", "Current authentication is required");
             chain.doFilter(request, response);
         } catch (RuntimeException failure) {

@@ -130,6 +130,10 @@ test('empty confirmed denominators retain null and all ten counts are grouped as
     resolutionRate: null,
     adultAssistance: 'UNKNOWN',
     otherDeviceSyncState: 'UNKNOWN',
+    plannedActivityCount: 0,
+    completedActivityCount: 0,
+    unstartedActivityCount: 0,
+    sessionCompletionRate: null,
   };
   const html = renderToStaticMarkup(createElement(ReportMetrics, { summary }));
   expect(html.match(/Not enough data/g)).toHaveLength(4);
@@ -138,4 +142,40 @@ test('empty confirmed denominators retain null and all ten counts are grouped as
   expect(groups.map((group) => (group.match(/<dt>/g) ?? []).length)).toEqual([5, 2, 3]);
   expect(html).toContain('Replays (times)');
   expect(html).toContain('may overlap');
+});
+
+test('closed-session planned activity metrics display partial session progress (1 of 3 -> 33.3%)', () => {
+  const partialSummary: DTO['Summary'] = {
+    studentId: 'student',
+    generatedAt: '2026-12-06T00:00:00Z',
+    latestReceivedAt: '2026-12-06T00:00:00Z',
+    from: null,
+    to: null,
+    counts: {
+      ...counts,
+      plannedItems: 5,
+      firstSubmitted: 5,
+      firstCorrectUnassisted: 5,
+      resolvedItems: 5,
+    },
+    completedCount: 1,
+    finishedWithSkipsCount: 0,
+    endedEarlyCount: 0,
+    rewardCount: 1,
+    completionRate: 0.333333,
+    firstCorrectRate: 1,
+    responseCoverage: 1,
+    resolutionRate: 1,
+    adultAssistance: 'UNKNOWN',
+    otherDeviceSyncState: 'UNKNOWN',
+    plannedActivityCount: 3,
+    completedActivityCount: 1,
+    unstartedActivityCount: 2,
+    sessionCompletionRate: 0.333333,
+  };
+  const html = renderToStaticMarkup(createElement(ReportMetrics, { summary: partialSummary }));
+  expect(html).toContain('Planned session completion');
+  expect(html).toContain('33.3%');
+  expect(html).toContain('1 / 3 planned activities');
+  expect(html).toContain('<dt>Unstarted planned activities</dt><dd>2</dd>');
 });

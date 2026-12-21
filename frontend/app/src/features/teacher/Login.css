@@ -21,8 +21,9 @@
 }
 .login-intro .brand {
   margin-bottom: 0;
-  font-size: 2.5rem;
+  font-size: clamp(1.75rem, 1.25rem + 2.5vw, 2.5rem);
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 .login-form {
   padding: 40px;
@@ -43,7 +44,15 @@
 .login-footnote {
   font-size: 0.875rem;
   color: var(--muted);
+  margin-top: var(--space-16);
+}
+.login-switch {
   margin-top: var(--space-24);
+  text-align: center;
+  font-size: 0.9375rem;
+}
+.field-hint {
+  font-size: 0.875rem;
 }
 .login-status {
   min-height: 32px;
@@ -63,5 +72,10 @@
   }
   .login-form {
     padding: 28px var(--space-24);
+  }
+}
+@media (max-width: 420px) {
+  .login-form {
+    padding: var(--space-24) var(--space-16);
   }
 }

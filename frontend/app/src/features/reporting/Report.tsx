@@ -1,14 +1,21 @@
-import { isMock } from '../../config/runtime';
-import { StudentWorkspaceNav } from '../../components/StudentWorkspaceNav';
+import { StudentBreadcrumb, StudentWorkspaceNav } from '../../components/StudentWorkspaceNav';
+import { readCachedStudent, rememberStudent } from '../shared/student-cache';
 import { ErrorDetails } from '../../components/ErrorDetails';
 import { AttemptList } from '../../components/AttemptList';
 import { ReportFilter } from '../../components/ReportFilter';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../../api/client';
-import type { Dispatch, SetStateAction } from 'react';
+import type { Dispatch, KeyboardEvent, SetStateAction } from 'react';
 import { useQuery } from '../../api/useQuery';
 import { Button } from '../../components/Button';
-import { Dialog, Identity, Notice, Panel, Pagination, Popover } from '../../components/ui';
+import {
+  Dialog,
+  FieldValidationCallout,
+  Identity,
+  Notice,
+  Panel,
+  Pagination,
+} from '../../components/ui';
 import { ReportMetrics, ReportMetricsSkeleton } from '../../components/ReportMetrics';
 import { queueStates } from '../../components/DeviceSyncStatus';
 import { navigate } from '../../routes/navigation';
@@ -16,7 +23,8 @@ import { useOwnedQueue } from '../../storage/useOwnedQueue';
 import { ownedQueue, type QueueEntry } from '../../storage/database';
 import { retryOwnedQueue } from '../../storage/queue-commands';
 import { AttemptDetail } from './AttemptDetail';
-import { isSent } from './sync-view';
+import { localeBadge, localeLabel } from '../shared/ActivityPresentation';
+import { isSent, queueLabel, queueStateLabel, syncCounts } from './sync-view';
 import {
   filterQuery,
   filterSearch,
@@ -24,6 +32,9 @@ import {
   parseFilter,
   type ReportFilter as Filter,
 } from './filters';
+
+const LazyReportCharts = lazy(() => import('./ReportCharts'));
+type RecordsTab = 'confirmed' | 'unconfirmed';
 
 export function Report({ studentId, path }: { studentId: string; path: string }) {
   let parsed: ReturnType<typeof parseFilter>;
@@ -59,43 +70,70 @@ function ReportBody({
   const { filter, page, pageSize } = parsed;
   const filters = filterQuery(filter);
   const filterKey = JSON.stringify(filters);
-  const identity = useQuery('report-student:' + studentId, async () => ({
-    student: await api.student(studentId),
-    catalog: await api.activities(),
-  }));
+  const identity = useQuery('report-student:' + studentId, async () => {
+    const [student, catalog] = await Promise.all([api.student(studentId), api.activities()]);
+    rememberStudent(student);
+    return { student, catalog };
+  });
+  const [contextPage, setContextPage] = useState(0);
+  const [contextPageSize, setContextPageSize] = useState(20);
+  useEffect(() => {
+    setContextPage(0);
+  }, [filterKey]);
   const summary = useQuery('summary:' + studentId + filterKey, () =>
     api.summary(studentId, filters),
+  );
+  const contexts = useQuery(
+    `contexts:${studentId}:${filterKey}:${contextPage}:${contextPageSize}`,
+    () => api.contexts(studentId, { ...filters, page: contextPage, pageSize: contextPageSize }),
   );
   const attempts = useQuery(`attempts:${studentId}:${filterKey}:${page}:${pageSize}`, async () => ({
     ...(await api.attempts(studentId, { ...filters, page, pageSize })),
     readAt: new Date().toISOString(),
   }));
   const local = useOwnedQueue(identity.data?.student.ownerTeacherId, studentId);
-  const needsAuthentication = [identity.error, summary.error, attempts.error].some(
+  const needsAuthentication = [identity.error, summary.error, contexts.error, attempts.error].some(
     isAuthenticationRequired,
   );
   const [editing, setEditing] = useState<false | 'current' | 'custom'>(false);
   const [selected, setSelected] = useState<string>();
-  const issueController = useLocalIssue(local, identity.data?.student.ownerTeacherId);
+  const [recordsTab, setRecordsTab] = useState<RecordsTab>('confirmed');
+  const recordsSectionRef = useRef<HTMLElement>(null);
+  const unconfirmedTabRef = useRef<HTMLButtonElement>(null);
+  const issueController = useLocalIssue(
+    local,
+    identity.data?.student.ownerTeacherId,
+    unconfirmedTabRef,
+  );
+  const localView = localQueueView(local, !!identity.error);
   function apply(next: Filter, nextPage = 0, size = pageSize) {
     navigate(`/teacher/students/${studentId}/progress` + filterSearch(next, nextPage, size));
   }
   function refresh() {
     identity.reload();
     summary.reload();
+    contexts.reload();
     attempts.reload();
     local.reload();
   }
+  function jumpToUnconfirmedRecords() {
+    setRecordsTab('unconfirmed');
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    recordsSectionRef.current?.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    });
+    requestAnimationFrame(() => {
+      unconfirmedTabRef.current?.focus({ preventScroll: true });
+    });
+  }
   return (
     <>
-      <ReportHeader
-        key={filterKey}
-        studentId={studentId}
-        filter={filter}
-        identity={identity}
-        apply={apply}
-        refresh={refresh}
-      />
+      <ReportIdentityHeader studentId={studentId} identity={identity} />
+      <StudentWorkspaceNav studentId={studentId} active="Progress" />
       {needsAuthentication && (
         <Notice
           title="Sign in to refresh this report"
@@ -110,19 +148,51 @@ function ReportBody({
           Your teacher session needs checking. Saved records stay on this device.
         </Notice>
       )}
-      <StudentWorkspaceNav studentId={studentId} active="Progress" />
       {new URLSearchParams(path.split('?')[1]).get('sessionClosed') === '1' && (
         <p className="report-session-note" role="status">
           Teaching session closed. Locally saved practices appear here after service confirmation.
         </p>
       )}
-      <ReportDevice local={local} unavailable={!!identity.error} controller={issueController} />
-      <a className="button quiet report-practice-jump" href="#confirmed-practices">
-        View confirmed practices
-      </a>
-      <ReportSummary summary={summary} />
-      <section id="confirmed-practices" aria-label="Confirmed practice records">
-        <ReportAttempts
+      <ReportToolbar
+        key={filterKey}
+        filter={filter}
+        identity={identity}
+        apply={apply}
+        refresh={refresh}
+      />
+      <ReportSummary
+        summary={summary}
+        attempts={attempts.data}
+        contexts={contexts.data}
+        catalog={identity.data?.catalog.items}
+        localView={localView}
+        onJumpToUnconfirmed={jumpToUnconfirmedRecords}
+      />
+      <section id="session-history" aria-label="Session history">
+        <ReportSessions
+          contexts={contexts}
+          path={path}
+          page={contextPage}
+          pageSize={contextPageSize}
+          onPage={setContextPage}
+          onPageSize={(size) => {
+            setContextPage(0);
+            setContextPageSize(size);
+          }}
+          setSelected={setSelected}
+        />
+      </section>
+      <section
+        id="confirmed-practices"
+        ref={recordsSectionRef}
+        aria-label="Confirmed practice records"
+      >
+        <ReportRecordsPanel
+          activeTab={recordsTab}
+          onTabChange={setRecordsTab}
+          unconfirmedTabRef={unconfirmedTabRef}
+          localView={localView}
+          controller={issueController}
           attempts={attempts}
           identity={identity}
           filter={filter}
@@ -152,7 +222,7 @@ function ReportBody({
       {selected && (
         <AttemptDetail
           attemptId={selected}
-          drawer
+          quickView
           onClose={() => setSelected(undefined)}
           returnTo={path}
         />
@@ -169,10 +239,14 @@ type IdentityData = {
 type LocalQuery = ReturnType<typeof useOwnedQueue>;
 type EditMode = false | 'current' | 'custom';
 
-function useLocalIssue(local: LocalQuery, ownerTeacherId: string | undefined) {
+function useLocalIssue(
+  local: LocalQuery,
+  ownerTeacherId: string | undefined,
+  fallbackFocusRef?: React.RefObject<HTMLElement | null>,
+) {
   const [localIssue, setLocalIssue] = useState<QueueEntry>();
-  const deviceRef = useRef<HTMLDetailsElement>(null);
-  const returnToDevice = useRef(false);
+  const issueTriggerRef = useRef<HTMLElement | null>(null);
+  const returnToTrigger = useRef(false);
   const issueRetrying = useRef(false);
   const retryFocus = useRef(false);
   const [issueBusy, setIssueBusy] = useState(false);
@@ -188,19 +262,28 @@ function useLocalIssue(local: LocalQuery, ownerTeacherId: string | undefined) {
     };
   }, []);
   useEffect(() => {
-    if (!localIssue && returnToDevice.current) {
-      returnToDevice.current = false;
-      deviceRef.current?.querySelector('summary')?.focus();
+    if (!localIssue && returnToTrigger.current) {
+      returnToTrigger.current = false;
+      if (issueTriggerRef.current?.isConnected) {
+        issueTriggerRef.current.focus();
+      } else {
+        fallbackFocusRef?.current?.focus();
+      }
     }
-  }, [localIssue]);
+  }, [fallbackFocusRef, localIssue]);
   useEffect(() => {
     if (!issueBusy && retryFocus.current) {
       retryFocus.current = false;
       document.querySelector<HTMLButtonElement>('[data-issue-retry]')?.focus();
     }
   }, [issueBusy, localIssue]);
+  function openIssue(row: QueueEntry, trigger?: HTMLElement | null) {
+    issueTriggerRef.current = trigger ?? null;
+    setIssueError('');
+    setLocalIssue(row);
+  }
   function closeIssue() {
-    returnToDevice.current = true;
+    returnToTrigger.current = true;
     setLocalIssue(undefined);
   }
   async function retryIssue() {
@@ -234,25 +317,50 @@ function useLocalIssue(local: LocalQuery, ownerTeacherId: string | undefined) {
   }
   return {
     localIssue,
-    setLocalIssue,
-    deviceRef,
+    openIssue,
     issueBusy,
     issueError,
-    setIssueError,
     online,
     closeIssue,
     retryIssue,
   };
 }
 type LocalIssueController = ReturnType<typeof useLocalIssue>;
-function ReportHeader({
+
+function ReportIdentityHeader({
   studentId,
+  identity,
+}: {
+  studentId: string;
+  identity: Query<IdentityData>;
+}) {
+  const cachedStudent = readCachedStudent(studentId);
+  const displayStudent = identity.data?.student ?? cachedStudent;
+  return (
+    <>
+      <StudentBreadcrumb
+        studentId={studentId}
+        studentAlias={displayStudent?.alias}
+        active="Progress"
+      />
+      <Identity
+        title="Progress"
+        loading={identity.loading && !displayStudent}
+        alias={displayStudent?.alias}
+        avatarKey={displayStudent?.avatarKey}
+        backHref="/teacher/students"
+        backLabel="Back to students"
+      />
+    </>
+  );
+}
+
+function ReportToolbar({
   filter,
   identity,
   apply,
   refresh,
 }: {
-  studentId: string;
   filter: Filter;
   identity: Query<IdentityData>;
   apply: (next: Filter, nextPage?: number, size?: number) => void;
@@ -260,23 +368,16 @@ function ReportHeader({
 }) {
   const [draft, setDraft] = useState(filter);
   const [filterError, setFilterError] = useState('');
+  const startDateRef = useRef<HTMLInputElement>(null);
+  const endDateRef = useRef<HTMLInputElement>(null);
+  const invertedDates = Boolean(draft.start && draft.end && draft.start > draft.end);
+  const startInvalid = Boolean(filterError && (!draft.start || invertedDates));
+  const endInvalid = Boolean(filterError && (!draft.end || invertedDates));
   return (
     <>
-      <nav className="breadcrumb" aria-label="Breadcrumb">
-        <a href="/teacher/students">Students</a>
-        <span aria-hidden="true">›</span>
-        <a href={`/teacher/students/${studentId}`}>{identity.data?.student.alias ?? 'Profile'}</a>
-        <span aria-hidden="true">›</span>
-        <span aria-current="page">Progress</span>
-      </nav>
-      <Identity
-        title="Progress"
-        loading={identity.loading && !identity.data}
-        alias={identity.data?.student.alias}
-        avatarKey={identity.data?.student.avatarKey}
-      />
       <form
         className="row report-toolbar report-toolbar-bar"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           try {
@@ -285,6 +386,9 @@ function ReportHeader({
             apply(draft);
           } catch (error) {
             setFilterError(error instanceof Error ? error.message : 'Check the dates.');
+            const inverted = Boolean(draft.start && draft.end && draft.start > draft.end);
+            if (!draft.start || inverted) startDateRef.current?.focus();
+            else endDateRef.current?.focus();
           }
         }}
       >
@@ -325,9 +429,10 @@ function ReportHeader({
             <label>
               Start date
               <input
+                ref={startDateRef}
                 type="date"
-                aria-invalid={!!filterError || undefined}
-                aria-describedby={filterError ? 'report-filter-error' : undefined}
+                aria-invalid={startInvalid || undefined}
+                aria-describedby={startInvalid ? 'report-filter-error' : undefined}
                 value={draft.start}
                 onChange={(event) => {
                   setDraft({ ...draft, start: event.target.value });
@@ -338,9 +443,10 @@ function ReportHeader({
             <label>
               End date
               <input
+                ref={endDateRef}
                 type="date"
-                aria-invalid={!!filterError || undefined}
-                aria-describedby={filterError ? 'report-filter-error' : undefined}
+                aria-invalid={endInvalid || undefined}
+                aria-describedby={endInvalid ? 'report-filter-error' : undefined}
                 value={draft.end}
                 onChange={(event) => {
                   setDraft({ ...draft, end: event.target.value });
@@ -350,17 +456,16 @@ function ReportHeader({
             </label>
           </>
         )}
-        <Button type="submit">Apply</Button>
-        <Button type="button" variant="secondary" onClick={refresh}>
-          Refresh
-        </Button>
+        <div className="report-toolbar-actions">
+          <Button type="submit">Apply</Button>
+          <Button type="button" variant="secondary" onClick={refresh}>
+            Refresh
+          </Button>
+        </div>
         {filterError && (
-          <p id="report-filter-error" className="report-filter-error" role="alert">
-            <span className="report-filter-error-icon" aria-hidden="true">
-              !
-            </span>
-            {filterError}
-          </p>
+          <div className="report-filter-callout-row">
+            <FieldValidationCallout id="report-filter-error" message={filterError} />
+          </div>
         )}
       </form>
       {filter.range === 'custom' && (
@@ -395,83 +500,47 @@ function localQueueView(local: LocalQuery, unavailable: boolean) {
   const rows = ready ? (local.data ?? []) : [];
   const awaiting = rows.filter((row) => !isSent(row)).length;
   const attention = rows.filter(needsLocalAttention).length;
+  const unknown = Boolean(unavailable || local.error);
   let status = 'Checking local records…';
-  if (unavailable || local.error) status = 'Local status: Unknown';
-  else if (ready) status = `${awaiting} await confirmation · ${attention} need attention`;
-  return { ready, rows, awaiting, attention, status };
-}
-function ReportDevice({
-  local,
-  unavailable,
-  controller,
-}: {
-  local: LocalQuery;
-  unavailable: boolean;
-  controller: LocalIssueController;
-}) {
-  const { deviceRef, setIssueError, setLocalIssue } = controller;
-  const view = localQueueView(local, unavailable);
-  let status = view.status;
-  if (view.ready)
-    status = view.awaiting
-      ? `${view.awaiting} unconfirmed records · ${view.attention} need attention`
+  if (unknown) status = 'Local status: Unknown';
+  else if (ready)
+    status = awaiting
+      ? `${awaiting} unconfirmed records · ${attention} need attention`
       : 'This browser has no unconfirmed records';
+  return { ready, rows, awaiting, attention, unknown, status };
+}
+type LocalQueueView = ReturnType<typeof localQueueView>;
+
+function ReportChartsSkeleton() {
   return (
-    <>
-      <div className="report-provenance">
-        <p>Confirmed records for this period</p>
-        <Popover label="About confirmed records" icon="info" surfaceId="S-10">
-          <p>
-            Only {isMock ? 'Mock service-confirmed' : 'service-confirmed'} records belong in this
-            report. Local unconfirmed records stay separate.
-          </p>
-        </Popover>
-      </div>
-      <div className={`report-device${view.attention ? ' report-device--attention' : ''}`}>
-        <p role="status">{status}</p>
-        <small>This browser · this student · all dates</small>
-        {view.ready && view.awaiting > 0 && <a href="/teacher/sync">Open Sync</a>}
-      </div>
-      <details className="disclosure report-data-details" ref={deviceRef}>
-        <summary>Data details</summary>
-        <p>
-          Adult assistance: Unknown · Other devices: Unknown. Neither is inferred from this browser.
-        </p>
-        <p>
-          The summary counts and practice list load separately and may reflect slightly different
-          moments.
-        </p>
-        {view.ready && (
-          <dl className="report-local-counts">
-            {queueStates.map((state) => (
-              <div key={state}>
-                <dt>{state === 'needs_auth' ? 'Sign in required' : state}</dt>
-                <dd>{view.rows.filter((row) => row.state === state).length}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-        {view.rows.filter(needsLocalAttention).map((row) => (
-          <div className="report-local-issue" key={row.envelope.attemptId}>
-            <span>
-              {row.title} · {row.state.replace('_', ' ')}
-            </span>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setIssueError('');
-                setLocalIssue(row);
-              }}
-            >
-              Review issue
-            </Button>
-          </div>
-        ))}
-      </details>
-    </>
+    <div className="report-charts-skeleton" aria-hidden="true">
+      <section className="panel">
+        <h2>Planned session completion</h2>
+        <p className="muted">Loading chart…</p>
+      </section>
+      <section className="panel">
+        <h2>Question mastery balance</h2>
+        <p className="muted">Loading chart…</p>
+      </section>
+    </div>
   );
 }
-function ReportSummary({ summary }: { summary: Query<Awaited<ReturnType<typeof api.summary>>> }) {
+
+function ReportSummary({
+  summary,
+  attempts,
+  contexts,
+  catalog,
+  localView,
+  onJumpToUnconfirmed,
+}: {
+  summary: Query<Awaited<ReturnType<typeof api.summary>>>;
+  attempts?: Awaited<ReturnType<typeof api.attempts>>;
+  contexts?: Awaited<ReturnType<typeof api.contexts>>;
+  catalog?: IdentityData['catalog']['items'];
+  localView: LocalQueueView;
+  onJumpToUnconfirmed: () => void;
+}) {
   return (
     <>
       <p className="summary-status" role="status">
@@ -490,24 +559,205 @@ function ReportSummary({ summary }: { summary: Query<Awaited<ReturnType<typeof a
       {summary.data && (
         <>
           <ReportMetrics summary={summary.data} />
-          <p className="muted report-time">
-            Summary generated {formatTime(summary.data.generatedAt)} · UTC+8
-          </p>
-          <details className="disclosure report-data-details">
-            <summary>Summary data details</summary>
-            <p>Generated: {formatTime(summary.data.generatedAt)} · UTC+8</p>
-            <p>Latest service receipt: {formatTime(summary.data.latestReceivedAt)} · UTC+8</p>
-            <p>
-              Summary counts and the practice list load separately. An empty receipt time means no
-              receipt is available.
-            </p>
-          </details>
+          <div className="report-summary-transition">
+            <p className="muted report-time">Generated: {formatTime(summary.data.generatedAt)}</p>
+            {localView.ready && localView.awaiting > 0 && (
+              <button
+                type="button"
+                className={`report-unconfirmed-jump${localView.attention > 0 ? ' report-unconfirmed-jump--attention' : ''}`}
+                data-testid="unconfirmed-jump-badge"
+                onClick={onJumpToUnconfirmed}
+              >
+                <span>
+                  {localView.awaiting} unconfirmed on this device
+                  {localView.attention > 0 ? ` · ${localView.attention} need attention` : ''}
+                </span>
+                <span aria-hidden="true">↓</span>
+              </button>
+            )}
+          </div>
+          <Suspense fallback={<ReportChartsSkeleton />}>
+            <LazyReportCharts
+              summary={summary.data}
+              attempts={attempts}
+              contexts={contexts}
+              catalog={catalog}
+            />
+          </Suspense>
         </>
+      )}
+      {!summary.data && localView.ready && localView.awaiting > 0 && (
+        <div className="report-summary-transition">
+          <button
+            type="button"
+            className={`report-unconfirmed-jump${localView.attention > 0 ? ' report-unconfirmed-jump--attention' : ''}`}
+            data-testid="unconfirmed-jump-badge"
+            onClick={onJumpToUnconfirmed}
+          >
+            <span>
+              {localView.awaiting} unconfirmed on this device
+              {localView.attention > 0 ? ` · ${localView.attention} need attention` : ''}
+            </span>
+            <span aria-hidden="true">↓</span>
+          </button>
+        </div>
       )}
     </>
   );
 }
-function ReportAttempts({
+const slotStatusLabels = {
+  completed: 'Completed',
+  finished_with_skips: 'Finished with skips',
+  ended_early: 'Ended early',
+  unstarted: 'Unstarted',
+} as const;
+const slotStatusClasses = {
+  completed: 'badge success',
+  finished_with_skips: 'badge warning',
+  ended_early: 'badge outcome-unfinished',
+  unstarted: 'badge outcome-unstarted',
+} as const;
+
+function ReportSessions({
+  contexts,
+  path,
+  page,
+  pageSize,
+  onPage,
+  onPageSize,
+  setSelected,
+}: {
+  contexts: Query<Awaited<ReturnType<typeof api.contexts>>>;
+  path: string;
+  page: number;
+  pageSize: number;
+  onPage: (next: number) => void;
+  onPageSize: (size: number) => void;
+  setSelected: Dispatch<SetStateAction<string | undefined>>;
+}) {
+  return (
+    <Panel title="Session history">
+      <p className="muted">Learning sessions ordered newest first.</p>
+      {contexts.loading && <p role="status">Loading session history…</p>}
+      {contexts.error && (
+        <Notice
+          title="Session history unavailable"
+          tone="danger"
+          action={<Button onClick={contexts.reload}>Retry sessions</Button>}
+        >
+          <ReportError error={contexts.error} />
+        </Notice>
+      )}
+      {contexts.data && (
+        <>
+          {contexts.data.items.length > 0 ? (
+            <div className="session-history-list">
+              {contexts.data.items.map((sessionItem) => (
+                <article
+                  className="session-history-card"
+                  key={sessionItem.contextId}
+                  data-context-id={sessionItem.contextId}
+                >
+                  <div className="session-history-head">
+                    <div className="activity-row-heading">
+                      <h3>Session {sessionItem.contextId.slice(0, 8)}</h3>
+                      <span className={sessionItem.status === 'ACTIVE' ? 'badge info' : 'badge'}>
+                        {sessionItem.status === 'ACTIVE' ? 'Active' : 'Closed'}
+                      </span>
+                      <span
+                        className="badge locale-badge"
+                        aria-label={`Language: ${localeLabel(sessionItem.language)}`}
+                      >
+                        {localeBadge(sessionItem.language)}
+                      </span>
+                    </div>
+                    <p className="session-history-counts">
+                      <strong>
+                        {sessionItem.completedActivityCount} / {sessionItem.plannedActivityCount}{' '}
+                        completed
+                      </strong>{' '}
+                      · {sessionItem.unstartedActivityCount} unstarted
+                    </p>
+                  </div>
+                  <p className="muted session-history-times">
+                    Started {formatTime(sessionItem.activatedAt)}
+                    {sessionItem.closedAt
+                      ? ` · Closed ${formatTime(sessionItem.closedAt)}`
+                      : ' · Session currently open'}
+                  </p>
+                  <ol className="session-slot-list">
+                    {sessionItem.activities.map((slot) => (
+                      <li className="session-slot-row" key={slot.position}>
+                        <div className="session-slot-title">
+                          <span className="step-number">{slot.position}</span>
+                          <span lang={sessionItem.language === 'ms' ? 'ms' : undefined}>
+                            <strong>{slot.title}</strong>
+                          </span>
+                        </div>
+                        <span className={slotStatusClasses[slot.status]}>
+                          {slotStatusLabels[slot.status]}
+                        </span>
+                        <div className="session-slot-actions">
+                          {slot.attemptId ? (
+                            <>
+                              <Button
+                                variant="secondary"
+                                aria-label={`Inspect slot: ${slot.title} in session ${sessionItem.contextId.slice(0, 8)}`}
+                                onClick={() => setSelected(slot.attemptId!)}
+                              >
+                                Inspect slot
+                              </Button>
+                              <a
+                                className="button quiet"
+                                href={`/teacher/attempts/${slot.attemptId}?returnTo=${encodeURIComponent(path)}`}
+                              >
+                                Full detail
+                              </a>
+                            </>
+                          ) : (
+                            <span className="muted">Not started</span>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="empty">
+              <h3>
+                {contexts.data.total > 0
+                  ? 'No sessions on this page'
+                  : 'No activated sessions in this period'}
+              </h3>
+              <p className="muted">
+                Prepared sessions appear here once learning is started on a device.
+              </p>
+              {contexts.data.total > 0 && (
+                <Button onClick={() => onPage(0)}>Back to first page</Button>
+              )}
+            </div>
+          )}
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={contexts.data.total}
+            onPage={onPage}
+            onPageSize={onPageSize}
+          />
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function ReportRecordsPanel({
+  activeTab,
+  onTabChange,
+  unconfirmedTabRef,
+  localView,
+  controller,
   attempts,
   identity,
   filter,
@@ -517,6 +767,11 @@ function ReportAttempts({
   setSelected,
   setEditing,
 }: {
+  activeTab: RecordsTab;
+  onTabChange: (next: RecordsTab) => void;
+  unconfirmedTabRef: React.RefObject<HTMLButtonElement | null>;
+  localView: LocalQueueView;
+  controller: LocalIssueController;
   attempts: Query<Awaited<ReturnType<typeof api.attempts>> & { readAt: string }>;
   identity: Query<IdentityData>;
   filter: Filter;
@@ -526,48 +781,194 @@ function ReportAttempts({
   setSelected: Dispatch<SetStateAction<string | undefined>>;
   setEditing: Dispatch<SetStateAction<EditMode>>;
 }) {
+  const confirmedTabId = useId();
+  const unconfirmedTabId = useId();
+  const confirmedPanelId = useId();
+  const unconfirmedPanelId = useId();
+  const confirmedTabRef = useRef<HTMLButtonElement>(null);
+  const counts = syncCounts(localView.rows);
+  const unconfirmedRows = localView.rows.filter((row) => !isSent(row));
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (
+      event.key !== 'ArrowRight' &&
+      event.key !== 'ArrowLeft' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
+      return;
+    }
+    event.preventDefault();
+    let next: RecordsTab = activeTab;
+    if (event.key === 'Home') next = 'confirmed';
+    else if (event.key === 'End') next = 'unconfirmed';
+    else next = activeTab === 'confirmed' ? 'unconfirmed' : 'confirmed';
+    onTabChange(next);
+    if (next === 'confirmed') confirmedTabRef.current?.focus();
+    else unconfirmedTabRef.current?.focus();
+  }
+
   return (
-    <>
-      <Panel title="Confirmed practices">
-        {attempts.data && (
-          <p className="muted report-time">List read {formatTime(attempts.data.readAt)} · UTC+8</p>
-        )}
-        {attempts.loading && <p role="status">Loading confirmed attempts…</p>}
-        {attempts.error && (
-          <Notice
-            title="Attempt list unavailable"
-            tone="danger"
-            action={<Button onClick={attempts.reload}>Retry attempts</Button>}
-          >
-            <ReportError error={attempts.error} />
-          </Notice>
-        )}
-        {attempts.data && (
-          <>
-            <AttemptList
-              items={attempts.data.items}
-              catalog={identity.data?.catalog.items ?? []}
-              onQuickView={setSelected}
-            />
-            {!attempts.data.items.length && (
-              <ReportEmpty
-                total={attempts.data.total}
-                filter={filter}
-                apply={apply}
-                setEditing={setEditing}
+    <Panel title={activeTab === 'confirmed' ? 'Confirmed practices' : 'Unconfirmed on this device'}>
+      <div
+        className="report-records-tablist"
+        role="tablist"
+        aria-label="Practice record categories"
+        onKeyDown={handleTabKeyDown}
+      >
+        <button
+          ref={confirmedTabRef}
+          type="button"
+          role="tab"
+          id={confirmedTabId}
+          aria-controls={confirmedPanelId}
+          className="report-records-tab"
+          aria-selected={activeTab === 'confirmed'}
+          tabIndex={activeTab === 'confirmed' ? 0 : -1}
+          onClick={() => onTabChange('confirmed')}
+        >
+          <span>Confirmed practices</span>
+          {attempts.data && <span className="report-tab-count">{attempts.data.total}</span>}
+        </button>
+        <button
+          ref={unconfirmedTabRef}
+          type="button"
+          role="tab"
+          id={unconfirmedTabId}
+          aria-controls={unconfirmedPanelId}
+          className="report-records-tab"
+          aria-selected={activeTab === 'unconfirmed'}
+          tabIndex={activeTab === 'unconfirmed' ? 0 : -1}
+          onClick={() => onTabChange('unconfirmed')}
+        >
+          <span>Unconfirmed on this device</span>
+          {localView.awaiting > 0 && (
+            <span
+              className={`report-tab-count${localView.attention > 0 ? ' report-tab-count--attention' : ''}`}
+            >
+              {localView.awaiting}
+            </span>
+          )}
+        </button>
+      </div>
+
+      <div
+        id={confirmedPanelId}
+        role="tabpanel"
+        aria-labelledby={confirmedTabId}
+        hidden={activeTab !== 'confirmed'}
+        tabIndex={activeTab === 'confirmed' && !attempts.data?.items.length ? 0 : undefined}
+      >
+        <div className="report-tabpanel-body">
+          {attempts.loading && <p role="status">Loading confirmed attempts…</p>}
+          {attempts.error && (
+            <Notice
+              title="Attempt list unavailable"
+              tone="danger"
+              action={<Button onClick={attempts.reload}>Retry attempts</Button>}
+            >
+              <ReportError error={attempts.error} />
+            </Notice>
+          )}
+          {attempts.data && (
+            <>
+              <AttemptList
+                items={attempts.data.items}
+                catalog={identity.data?.catalog.items ?? []}
+                onQuickView={setSelected}
               />
+              {!attempts.data.items.length && (
+                <ReportEmpty
+                  total={attempts.data.total}
+                  filter={filter}
+                  apply={apply}
+                  setEditing={setEditing}
+                />
+              )}
+              <Pagination
+                page={page}
+                pageSize={pageSize}
+                total={attempts.data.total}
+                onPage={(next) => apply(filter, next)}
+                onPageSize={(size) => apply(filter, 0, size)}
+              />
+            </>
+          )}
+        </div>
+      </div>
+
+      <div
+        id={unconfirmedPanelId}
+        role="tabpanel"
+        data-surface="S-10"
+        aria-labelledby={unconfirmedTabId}
+        hidden={activeTab !== 'unconfirmed'}
+        tabIndex={activeTab === 'unconfirmed' && unconfirmedRows.length === 0 ? 0 : undefined}
+      >
+        <div className="report-tabpanel-body">
+          <div
+            className={`report-unconfirmed-header${localView.attention ? ' report-unconfirmed-header--attention' : ''}`}
+          >
+            <div>
+              <p role="status">{localView.status}</p>
+              <p className="muted">
+                {localView.unknown
+                  ? 'Local queue: Unknown'
+                  : `${localView.awaiting} records await confirmation for this student on this device.`}
+              </p>
+            </div>
+            {localView.ready && localView.awaiting > 0 && (
+              <a className="button secondary" href="/teacher/sync">
+                Open Sync
+              </a>
             )}
-            <Pagination
-              page={page}
-              pageSize={pageSize}
-              total={attempts.data.total}
-              onPage={(next) => apply(filter, next)}
-              onPageSize={(size) => apply(filter, 0, size)}
-            />
-          </>
-        )}
-      </Panel>
-    </>
+          </div>
+          {localView.ready && (
+            <>
+              {localView.awaiting > 0 ? (
+                <>
+                  <dl className="report-local-counts">
+                    {queueStates.map((state) => (
+                      <div key={state}>
+                        <dt>{queueStateLabel(state)}</dt>
+                        <dd>{counts[state]}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <div className="report-unconfirmed-list">
+                    {unconfirmedRows.map((row) => (
+                      <div className="report-local-issue" key={row.envelope.attemptId}>
+                        <div className="report-local-issue-meta">
+                          <strong>{row.title}</strong>
+                          <span className="muted">
+                            {queueLabel(row)} · Occurred {formatTime(row.envelope.endedAt)}
+                          </span>
+                        </div>
+                        {(needsLocalAttention(row) || row.state === 'pending') && (
+                          <Button
+                            variant="secondary"
+                            onClick={(event) => controller.openIssue(row, event.currentTarget)}
+                          >
+                            Review issue
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="empty">
+                  <h3>No unconfirmed records on this device</h3>
+                  <p className="muted">
+                    Saved practices waiting for service confirmation on this browser appear here.
+                  </p>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </Panel>
   );
 }
 function ReportEmpty({
@@ -587,9 +988,7 @@ function ReportEmpty({
   return (
     <div className="empty">
       <h3>{title}</h3>
-      <p className="muted">
-        Unconfirmed practices stay separate. This does not describe a learner’s ability.
-      </p>
+      <p className="muted">Confirmed practices for this student will appear here.</p>
       {total > 0 ? (
         <Button onClick={() => apply(filter)}>Back to first page</Button>
       ) : (
@@ -612,24 +1011,21 @@ function ReportIssueDialog({
     <>
       {localIssue && (
         <Dialog
-          drawer
+          size="wide"
+          initialFocus="heading"
           title="Sync record detail"
           surfaceId="S-11"
           busy={issueBusy}
           onClose={closeIssue}
         >
           <p>
-            {localIssue.title} · {localIssue.state.replace('_', ' ')}
+            {localIssue.title} · {queueLabel(localIssue)}
           </p>
           <p>
             Practice {localIssue.envelope.attemptId.slice(0, 8)} · Occurred:{' '}
             {formatTime(localIssue.envelope.endedAt)}
           </p>
-          <p>{localIssue.error ?? 'Original frozen record is kept on this browser.'}</p>
-          <p className="muted">
-            Conflicting or invalid records are retained and never overwritten or assigned a new ID
-            here.
-          </p>
+          <p>{localIssue.error ?? 'Saved practice record on this device.'}</p>
           {issueError && (
             <Notice title="Action not confirmed" tone="warning" live="alert">
               {issueError}

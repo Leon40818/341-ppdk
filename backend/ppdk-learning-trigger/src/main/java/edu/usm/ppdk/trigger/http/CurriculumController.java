@@ -19,13 +19,14 @@ public final class CurriculumController {
     public CurriculumController(ICurriculumCase curriculum){this.curriculum=curriculum;}
     @GetMapping(value="/activities", produces="application/json")
     public Map<String,Object> list(HttpServletRequest request){
-        HttpInputs.query(request,Set.of());return Map.of("items",curriculum.listActivities(SessionCookies.caller(request)));
+        HttpInputs.query(request,Set.of("locale"));
+        return Map.of("items",curriculum.listActivities(SessionCookies.caller(request),request.getParameter("locale")));
     }
     @GetMapping(value="/activities/{activityId}/versions/{version}", produces="application/json")
     public ActivityDefinitionResponseDTO read(@PathVariable("activityId")String id,@PathVariable("version")String version,HttpServletRequest request){
-        HttpInputs.query(request,Set.of());
+        HttpInputs.query(request,Set.of("locale"));
         if(!id.matches("[a-z][a-z0-9-]{0,63}"))throw HttpInputs.malformed("Invalid activity slug syntax");
-        return curriculum.readActivity(SessionCookies.caller(request),id,HttpInputs.version(version));
+        return curriculum.readActivity(SessionCookies.caller(request),id,HttpInputs.version(version),request.getParameter("locale"));
     }
     @GetMapping(value="/students/{studentId}/plan", produces="application/json")
     public PlanResponseDTO readPlan(@PathVariable("studentId")String id,HttpServletRequest request,HttpServletResponse response){
@@ -36,7 +37,7 @@ public final class CurriculumController {
     public PlanResponseDTO replacePlan(@PathVariable("studentId")String id,HttpServletRequest request,HttpServletResponse response){
         HttpInputs.query(request,Set.of());var student=HttpInputs.uuid(id);long expected=HttpInputs.ifMatch(request);
         var body=HttpInputs.body(request);HttpInputs.fields(body,Set.of("entries"),Set.of(),"$");
-        if(!(body.get("entries") instanceof List<?> entries) || entries.isEmpty() || entries.size()>3)throw BusinessException.invalid("entries","One to three plan entries are required");
+        if(!(body.get("entries") instanceof List<?> entries) || entries.size()>3)throw BusinessException.invalid("entries","Zero to three plan entries are required");
         var values=entries.stream().map(value -> {
             var e=HttpInputs.object(value,"entries");HttpInputs.fields(e,Set.of("activityId","activityVersion"),Set.of(),"entries");
             return new PlanEntryDTO(HttpInputs.text(e.get("activityId"),"entries.activityId"),HttpInputs.integer(e.get("activityVersion"),"entries.activityVersion"));

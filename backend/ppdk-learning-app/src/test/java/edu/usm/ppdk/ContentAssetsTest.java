@@ -76,4 +76,64 @@ class ContentAssetsTest {
         assertTrue(c3.contains("<title>Rinse hands</title>"));
         assertTrue(c3.contains("<circle") && c3.contains("#e8f7fb") && c3.contains("#73c7eb"));
     }
+
+    @Test void allBilingualMalayLocalizationsMatchDigestsAudioAndEnglishIsomorphism() throws Exception {
+        var loader = getClass().getClassLoader();
+        var mapper = JsonMapper.builder().build();
+        Map<?, ?> enSource, msSource;
+        try (var input = loader.getResourceAsStream("seed/activities.json")) {
+            assertNotNull(input);
+            enSource = mapper.readValue(input, Map.class);
+        }
+        try (var input = loader.getResourceAsStream("seed/activities_ms.json")) {
+            assertNotNull(input);
+            msSource = mapper.readValue(input, Map.class);
+        }
+        var codec = new ActivityDefinitionCodec();
+        var verifier = new ContentResourceVerifier(loader);
+        var enById = new java.util.HashMap<String, edu.usm.ppdk.domain.curriculum.model.aggregate.ActivityVersionAggregate>();
+        for (Object def : (List<?>) enSource.get("activities")) {
+            var a = codec.read(mapper.writeValueAsString(def));
+            enById.put(a.key().id(), a);
+        }
+        var msDefs = (List<?>) msSource.get("activities");
+        assertEquals(5, msDefs.size());
+        int items = 0, wavs = 0, svgs = 0;
+        for (Object def : msDefs) {
+            var ms = codec.read(mapper.writeValueAsString(def));
+            assertEquals("ms", ms.locale());
+            assertEquals(ms.digest(), codec.read(codec.write(ms)).digest());
+            verifier.verify(ms);
+            var en = enById.get(ms.key().id());
+            assertNotNull(en);
+            assertEquals(en.type(), ms.type());
+            assertEquals(en.itemCount(), ms.itemCount());
+            for (int i = 0; i < en.items().size(); i++) {
+                assertEquals(en.items().get(i).id(), ms.items().get(i).id());
+                assertEquals(en.items().get(i).options().stream().map(o -> o.id() + ":" + o.imageUrl()).toList(),
+                        ms.items().get(i).options().stream().map(o -> o.id() + ":" + o.imageUrl()).toList());
+            }
+            items += ms.itemCount();
+            for (var resource : ms.resources()) {
+                if ("audio/wav".equals(resource.mediaType())) {
+                    assertTrue(resource.url().endsWith("-ms.wav"), "Expected -ms.wav audio URL: " + resource.url());
+                    wavs++;
+                    try (var input = loader.getResourceAsStream("static" + resource.url())) {
+                        assertNotNull(input, "Missing BM WAV resource " + resource.url());
+                        try (var audio = AudioSystem.getAudioInputStream(new ByteArrayInputStream(input.readAllBytes()))) {
+                            assertEquals(AudioFormat.Encoding.PCM_SIGNED, audio.getFormat().getEncoding());
+                            assertEquals(16, audio.getFormat().getSampleSizeInBits());
+                            assertEquals(44100, audio.getFormat().getSampleRate());
+                            assertEquals(1, audio.getFormat().getChannels());
+                        }
+                    }
+                } else if ("image/svg+xml".equals(resource.mediaType())) {
+                    svgs++;
+                }
+            }
+        }
+        assertEquals(21, items);
+        assertEquals(21, wavs);
+        assertEquals(63, svgs);
+    }
 }

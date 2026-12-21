@@ -14,6 +14,35 @@ import {
 import { acquireLearningLock, releaseLearningLock } from './learning-lock';
 
 export const adultContextKey = 'adult-context-id';
+export const adultPauseMetaKey = 'adult-pause-meta';
+
+const resumedAttemptIds = new Set<string>();
+export function markResumedAttempt(attemptId: string) {
+  resumedAttemptIds.add(attemptId);
+}
+export function consumeResumedAttempt(attemptId: string): boolean {
+  const had = resumedAttemptIds.has(attemptId);
+  resumedAttemptIds.delete(attemptId);
+  return had;
+}
+
+export type AdultOriginReason = 'attempt_pause' | 'plan' | 'all_ended' | 'result' | 'recovery';
+
+export type AdultPauseMeta = {
+  contextId: string;
+  originReason: AdultOriginReason;
+  returnPath: string;
+  activityId?: string;
+  activityTitle?: string;
+  itemIndex?: number;
+  itemCount?: number;
+};
+
+export function sanitizeLearnerReturnPath(returnPath?: string): string {
+  if (returnPath && /^\/learn(?:\/(?:attempt|result)\/[A-Za-z0-9_-]+)?$/.test(returnPath))
+    return returnPath;
+  return '/learn';
+}
 
 async function contextDrafts(local: LocalContext) {
   return (await allLocal<Draft>('draft:')).filter(
@@ -24,13 +53,39 @@ async function contextDrafts(local: LocalContext) {
 }
 
 /** Caller pauses its live timer first; navigation follows every successful local write. */
-export async function beginAdultHelp(local: LocalContext) {
+export async function beginAdultHelp(
+  local: LocalContext,
+  meta?: Omit<AdultPauseMeta, 'contextId'>,
+) {
   stopAudio();
   for (const draft of await contextDrafts(local)) {
     if (!draft.terminal && !draft.paused) await saveDraft({ ...draft, paused: true }, local);
   }
+  const pauseMeta: AdultPauseMeta = {
+    contextId: local.info.contextId,
+    originReason: meta?.originReason ?? 'plan',
+    returnPath: sanitizeLearnerReturnPath(meta?.returnPath),
+    ...(meta?.activityId ? { activityId: meta.activityId } : {}),
+    ...(meta?.activityTitle ? { activityTitle: meta.activityTitle } : {}),
+    ...(meta?.itemIndex !== undefined ? { itemIndex: meta.itemIndex } : {}),
+    ...(meta?.itemCount !== undefined ? { itemCount: meta.itemCount } : {}),
+  };
+  await saveLocal(adultPauseMetaKey, pauseMeta);
   await saveLocal(adultContextKey, local.info.contextId);
   navigate('/learn/teacher');
+}
+
+export async function readAdultPauseMeta(contextId: string): Promise<AdultPauseMeta | undefined> {
+  const meta = await readLocal<AdultPauseMeta | null>(adultPauseMetaKey);
+  if (!meta || meta.contextId !== contextId) return undefined;
+  return { ...meta, returnPath: sanitizeLearnerReturnPath(meta.returnPath) };
+}
+
+export async function clearAdultHelpState() {
+  await writeLocal([
+    { key: adultContextKey, value: null },
+    { key: adultPauseMetaKey, value: null },
+  ]);
 }
 
 /** The same settlement rule serves adult ending and this-device maintenance. */
@@ -97,7 +152,10 @@ export async function reconcileClosedContext(
     { key: 'context:' + info.contextId, value: closed },
     { key: 'offline-session', value: null },
   ];
-  if (currentAdult === info.contextId) entries.push({ key: adultContextKey, value: null });
+  if (currentAdult === info.contextId) {
+    entries.push({ key: adultContextKey, value: null });
+    entries.push({ key: adultPauseMetaKey, value: null });
+  }
   await writeLocal(entries);
   releaseLearningLock();
   return closed;

@@ -37,5 +37,19 @@ class ActivityVersionRepositoryTest {
         assertEquals("ms", summaries.get(0).locale());
         assertEquals(4, summaries.get(0).itemCount());
         assertEquals("a".repeat(64), summaries.get(0).digest());
+        assertEquals(List.of("ms"), summaries.get(0).availableLocales());
+    }
+
+    @Test void findAllSummariesParsesMultiLocaleCsv() {
+        var rows = List.of(new ActivitySummaryPO("object-recognition", 1, "SELECT_ONE", 1, "ms", "Objek harian", 5, "b".repeat(64), "en,ms"));
+        var dao = (ICurriculumDao) Proxy.newProxyInstance(ICurriculumDao.class.getClassLoader(), new Class<?>[]{ICurriculumDao.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("listActivitySummaries")) return rows;
+                    throw new UnsupportedOperationException("Unexpected DAO method: " + method.getName());
+                });
+        var summaries = new ActivityVersionRepository(dao, null).findAllSummaries("ms");
+        assertEquals(1, summaries.size());
+        assertEquals("Objek harian", summaries.get(0).title());
+        assertEquals(List.of("en", "ms"), summaries.get(0).availableLocales());
     }
 }

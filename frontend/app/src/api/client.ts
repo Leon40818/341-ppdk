@@ -191,14 +191,31 @@ export const api = {
         allowDuringTransition: true,
       }),
     ),
+  registerTeacher: async (body: DTO['TeacherRegisterRequest']) => {
+    const session = await runSessionTransition(() =>
+      write('SessionView', '/api/v1/auth/register', 'POST', body, false, {
+        allowDuringTransition: true,
+      }),
+    );
+    await refreshCsrf();
+    return session;
+  },
   logout: () =>
     runSessionTransition(async () => {
       const response = await send('/api/v1/auth/logout', { method: 'POST' }, true, true);
       if (response.status !== 204) throw new ApiResponseError(response.status);
       assertApiTransportReady();
     }),
-  students: (filters: { page?: number; pageSize?: number; includeArchived?: boolean } = {}) =>
-    request('StudentPage', '/api/v1/students' + query(filters)),
+  students: (
+    filters: {
+      page?: number;
+      pageSize?: number;
+      includeArchived?: boolean;
+      q?: string;
+      sortBy?: 'alias' | 'createdAt' | 'lastActivityAt';
+      sortDir?: 'asc' | 'desc';
+    } = {},
+  ) => request('StudentPage', '/api/v1/students' + query(filters)),
   createStudent: (body: DTO['StudentCreate']) =>
     write('Student', '/api/v1/students', 'POST', body, false, {
       etagPath: (student) => studentPath(student.id),
@@ -206,9 +223,13 @@ export const api = {
   student: (studentId: string) => request('Student', studentPath(studentId)),
   updateStudent: (studentId: string, body: DTO['StudentPatch']) =>
     write('Student', studentPath(studentId), 'PATCH', body, true),
-  activities: () => request('ActivityCatalog', '/api/v1/activities'),
-  activity: (activityId: string, version: number) =>
-    request('ActivityDefinition', `/api/v1/activities/${id(activityId)}/versions/${version}`),
+  activities: (locale?: 'en' | 'ms') =>
+    request('ActivityCatalog', '/api/v1/activities' + query({ locale })),
+  activity: (activityId: string, version: number, locale?: 'en' | 'ms') =>
+    request(
+      'ActivityDefinition',
+      `/api/v1/activities/${id(activityId)}/versions/${version}` + query({ locale }),
+    ),
   plan: (studentId: string) => request('Plan', studentPath(studentId) + '/plan'),
   replacePlan: (studentId: string, body: DTO['PlanWrite']) =>
     write('Plan', studentPath(studentId) + '/plan', 'PUT', body, true),
@@ -245,6 +266,8 @@ export const api = {
   attempt: (attemptId: string) => request('AttemptDetail', attemptPath(attemptId)),
   attempts: (studentId: string, filters: Record<string, string | number | undefined> = {}) =>
     request('AttemptPage', studentPath(studentId) + '/attempts' + query(filters)),
+  contexts: (studentId: string, filters: Record<string, string | number | undefined> = {}) =>
+    request('StudentContextListResponse', studentPath(studentId) + '/contexts' + query(filters)),
   summary: (studentId: string, filters: Record<string, string | number | undefined> = {}) =>
     request('Summary', studentPath(studentId) + '/summary' + query(filters)),
 };

@@ -1,6 +1,6 @@
 // Never publish Playwright exceptions, form inputs, raw auth headers, traces or HAR.
 process.env.DEBUG = '';
-const allowed = new Set(['teacher', 'learning', 'reporting', 'recovery', 'security']);
+const allowed = new Set(['teacher', 'learning', 'reporting', 'recovery', 'security', 'adr0002']);
 const [name, ...args] = process.argv.slice(2);
 if (!allowed.has(name)) throw new Error('Select one declared live scenario.');
 const { openHarness } = await import('./live-harness.mjs');

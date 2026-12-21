@@ -10,3 +10,7 @@ export type Bundle = DTO['LearningBundle'];
 export type Envelope = DTO['AttemptEnvelope'];
 export type Receipt = DTO['AttemptReceipt'];
 export type Counts = DTO['Counts'];
+export type InstructionalLanguage = 'en' | 'ms';
+export type TeacherSession = Extract<Session, { mode: 'TEACHER' }>;
+export type StudentContextItem = DTO['StudentContextItem'];
+export type StudentContextList = DTO['StudentContextListResponse'];

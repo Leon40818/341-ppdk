@@ -4,6 +4,8 @@ import fixtures from '../mocks/fixtures.json';
 const teacher = {
   mode: 'TEACHER',
   teacherId: '00000000-0000-4000-8000-000000000001',
+  username: 'teacher',
+  displayName: 'Teacher Demo',
   expiresAt: '2030-01-01T00:00:00Z',
 };
 const problem = (status = 403, code = 'ROLE_FORBIDDEN') => ({
@@ -189,6 +191,7 @@ test('an invalid successful body cannot install an ETag for a later update', asy
         soundEnabled: false,
         celebrationEnabled: false,
         rewardKind: 'LEAF',
+        language: 'en',
       },
     }),
   ).rejects.toBeInstanceOf(ApiError);
@@ -339,4 +342,32 @@ test('concurrent refreshCsrf calls coalesce and createStudent stores ETag under 
   await api.updateStudent(student.id, { alias: 'Updated' });
   const patchCall = fetch.mock.calls.find(([, init]) => init?.method === 'PATCH');
   expect(new Headers(patchCall?.[1]?.headers).get('If-Match')).toBe('"1"');
+});
+
+test('registerTeacher refreshes CSRF immediately after 201 Created and surfaces registration Problem codes', async () => {
+  let csrfCount = 0;
+  const fetch = vi.fn(async (path: string) => {
+    if (path.endsWith('/csrf'))
+      return json({
+        token: (++csrfCount === 1 ? 'd' : 'e').repeat(32),
+        headerName: 'X-CSRF-TOKEN',
+      });
+    return new Response(JSON.stringify(teacher), {
+      status: 201,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  });
+  vi.stubGlobal('fetch', fetch);
+  const { api } = await import('./client');
+  const registered = await api.registerTeacher({
+    registrationKey: 'example-key',
+    username: 'teacher',
+    password: 'example-only-not-a-real-password',
+    displayName: 'Teacher Demo',
+  });
+  expect(registered).toEqual(teacher);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(String(fetch.mock.calls[0][0])).toBe('/api/v1/auth/csrf');
+  expect(String(fetch.mock.calls[1][0])).toBe('/api/v1/auth/register');
+  expect(String(fetch.mock.calls[2][0])).toBe('/api/v1/auth/csrf');
 });

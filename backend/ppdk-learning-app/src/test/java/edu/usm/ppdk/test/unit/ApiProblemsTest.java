@@ -52,5 +52,17 @@ class ApiProblemsTest {
         problems.write(req422, res422, BusinessException.invalid("avatarKey", "Invalid avatar key"));
         assertEquals(422, res422.getStatus());
         assertTrue(res422.getContentAsString().contains("\"avatarKey\""));
+
+        var req403 = new MockHttpServletRequest("POST", "/api/v1/auth/register");
+        var res403 = new MockHttpServletResponse();
+        problems.write(req403, res403, new BusinessException("INVALID_REGISTRATION_SECRET", "Invalid registration secret"));
+        assertEquals(403, res403.getStatus());
+        assertTrue(res403.getContentAsString().contains("\"INVALID_REGISTRATION_SECRET\""));
+
+        var req409 = new MockHttpServletRequest("POST", "/api/v1/auth/register");
+        var res409 = new MockHttpServletResponse();
+        problems.write(req409, res409, new BusinessException("USERNAME_TAKEN", "Username is already taken"));
+        assertEquals(409, res409.getStatus());
+        assertTrue(res409.getContentAsString().contains("\"USERNAME_TAKEN\""));
     }
 }

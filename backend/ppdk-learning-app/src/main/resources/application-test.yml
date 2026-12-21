@@ -1,9 +1,14 @@
 server:
   port: 0
 ppdk:
+  security:
+    registration-key: ${PPDK_REGISTRATION_KEY:ppdk-test-registration-key-2026}
   rate-limit:
     anonymous-csrf:
       max-requests: 10000
+    register:
+      max-requests: 100
+      window-seconds: 60
   session-cleanup:
     enabled: false
 logging:

@@ -22,6 +22,11 @@ public final class ReportingController {
         HttpInputs.query(request,Set.of("page","pageSize","from","to","activityId"));
         return reporting.list(SessionCookies.caller(request),HttpInputs.uuid(id),filter(request),HttpInputs.pageNumber(request,"page",0),HttpInputs.pageNumber(request,"pageSize",20));
     }
+    @GetMapping(value="/contexts", produces="application/json")
+    public StudentContextListResponseDTO listContexts(@PathVariable("studentId")String id,HttpServletRequest request) {
+        HttpInputs.query(request,Set.of("page","pageSize","from","to","activityId"));
+        return reporting.listContexts(SessionCookies.caller(request),HttpInputs.uuid(id),filter(request),HttpInputs.pageNumber(request,"page",0),HttpInputs.pageNumber(request,"pageSize",20));
+    }
     private ReportFilterRequestDTO filter(HttpServletRequest request) {
         return new ReportFilterRequestDTO(HttpInputs.instant(request.getParameter("from"),"from"),HttpInputs.instant(request.getParameter("to"),"to"),request.getParameter("activityId"));
     }

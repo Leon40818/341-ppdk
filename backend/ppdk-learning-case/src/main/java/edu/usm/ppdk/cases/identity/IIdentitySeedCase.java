@@ -5,4 +5,5 @@ import java.util.List;
 
 public interface IIdentitySeedCase {
     void seedTeachers(List<TeacherSeedRequestDTO> teachers);
+    boolean seedRegistrationSecretIfAbsent(String rawSecret);
 }

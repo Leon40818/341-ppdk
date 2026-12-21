@@ -13,10 +13,12 @@
   font-weight: 750;
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   gap: var(--space-8);
   text-decoration: none;
   letter-spacing: -0.04em;
   white-space: normal;
+  overflow-wrap: anywhere;
   max-width: 100%;
 }
 .brand-mark {
@@ -31,9 +33,11 @@
 }
 .teacher-header nav a {
   position: relative;
+  min-width: 44px;
   min-height: 48px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   text-decoration: none;
   color: var(--muted);
   font-weight: 600;
@@ -51,13 +55,29 @@
   left: 0;
   right: 0;
 }
+.account {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  max-width: 100%;
+  min-width: 0;
+}
+.teacher-session-identity {
+  margin: 0;
+}
 .account > details > summary {
   background: var(--subtle);
   color: var(--text);
+  max-width: min(260px, 100%);
+}
+.account .popover-trigger-label {
+  max-width: 196px;
 }
 .teacher-main {
   padding-block: var(--space-24) var(--space-48);
-  min-height: calc(100vh - 160px);
+  min-height: calc(100dvh - 160px);
 }
 .breadcrumb {
   display: flex;
@@ -150,6 +170,10 @@
   .account > details > summary {
     min-height: 44px;
     padding: var(--space-8) var(--space-12);
+    max-width: min(190px, 100%);
+  }
+  .account .popover-trigger-label {
+    max-width: 128px;
   }
   .teacher-main {
     padding-top: var(--space-12);

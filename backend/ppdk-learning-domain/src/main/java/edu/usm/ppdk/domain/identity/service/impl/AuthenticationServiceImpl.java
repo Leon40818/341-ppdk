@@ -2,10 +2,12 @@ package edu.usm.ppdk.domain.identity.service.impl;
 
 import edu.usm.ppdk.domain.identity.adapter.repository.ITeacherAccountRepository;
 import edu.usm.ppdk.domain.identity.adapter.port.IPasswordPort;
+import edu.usm.ppdk.domain.identity.model.entity.TeacherAccountEntity;
 import edu.usm.ppdk.domain.identity.model.valobj.UsernameVO;
 import edu.usm.ppdk.domain.identity.service.IAuthenticationService;
 import edu.usm.ppdk.types.common.TeacherId;
 import edu.usm.ppdk.types.exception.BusinessException;
+import java.util.Optional;
 
 public final class AuthenticationServiceImpl implements IAuthenticationService {
     private final ITeacherAccountRepository teachers;
@@ -23,5 +25,9 @@ public final class AuthenticationServiceImpl implements IAuthenticationService {
             throw new BusinessException("INVALID_CREDENTIALS", "Invalid credentials");
         }
         return account.orElseThrow().id();
+    }
+
+    public Optional<TeacherAccountEntity> findTeacher(TeacherId id) {
+        return teachers.findById(id);
     }
 }

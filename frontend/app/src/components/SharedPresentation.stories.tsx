@@ -3,6 +3,7 @@ import { PageFrame } from './PageFrame';
 import { Icon } from './Icon';
 import { Artwork } from './Artwork';
 import { Notice } from './primitives/Notice';
+import { PasswordInput } from './primitives/PasswordInput';
 import { ActivityThumbnail } from '../features/shared/ActivityPresentation';
 import { activities } from '../../.storybook/fixtures';
 
@@ -24,12 +25,7 @@ export const InputIcons: Story = {
       </div>
       <div className="field">
         <label htmlFor="icon-password">Password</label>
-        <div className="input-with-icon">
-          <span className="input-icon" aria-hidden="true">
-            <Icon name="lock" />
-          </span>
-          <input id="icon-password" type="password" defaultValue="virtual-preview-only" />
-        </div>
+        <PasswordInput id="icon-password" defaultValue="virtual-preview-only" />
       </div>
     </PageFrame>
   ),

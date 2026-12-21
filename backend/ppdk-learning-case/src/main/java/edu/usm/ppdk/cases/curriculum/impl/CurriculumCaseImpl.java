@@ -22,12 +22,12 @@ public final class CurriculumCaseImpl implements ICurriculumCase {
     public CurriculumCaseImpl(TeacherCaseSupport access,IIdentityPolicy identity,ICurriculumService curriculum) {
         this.access=access;this.identity=identity;this.curriculum=curriculum;
     }
-    public List<ActivitySummaryResponseDTO> listActivities(CallerSecurityDTO caller) {
-        return access.execute(caller,false,owner -> curriculum.listActivitySummaries().stream().map(a -> new ActivitySummaryResponseDTO(
-                a.key().id(),a.key().version(),a.title(),a.type(),a.schemaVersion(),a.locale(),a.itemCount(),a.digest())).toList());
+    public List<ActivitySummaryResponseDTO> listActivities(CallerSecurityDTO caller, String locale) {
+        return access.execute(caller,false,owner -> curriculum.listActivitySummaries(locale).stream().map(a -> new ActivitySummaryResponseDTO(
+                a.key().id(),a.key().version(),a.title(),a.type(),a.schemaVersion(),a.locale(),a.itemCount(),a.digest(),a.availableLocales())).toList());
     }
-    public ActivityDefinitionResponseDTO readActivity(CallerSecurityDTO caller,String id,int version) {
-        return access.execute(caller,false,owner -> edu.usm.ppdk.cases.curriculum.ActivityViews.definition(curriculum.readActivity(new ActivityKeyVO(id,version))));
+    public ActivityDefinitionResponseDTO readActivity(CallerSecurityDTO caller,String id,int version,String locale) {
+        return access.execute(caller,false,owner -> edu.usm.ppdk.cases.curriculum.ActivityViews.definition(curriculum.readActivity(new ActivityKeyVO(id,version),locale)));
     }
     public PlanResponseDTO readPlan(CallerSecurityDTO caller,UUID student) {
         return access.execute(caller,false,owner -> {

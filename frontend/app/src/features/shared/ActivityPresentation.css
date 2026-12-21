@@ -8,6 +8,23 @@
   flex-wrap: wrap;
   min-width: 0;
 }
+.activity-row .grow {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.plan-picker-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+}
+.plan-column-selected .activity-row > .plan-entry-controls {
+  flex: 1 0 100%;
+  justify-content: flex-end;
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--border);
+}
 .activity-row + .activity-row {
   margin-top: var(--space-12);
 }
@@ -24,9 +41,12 @@
 .activity-card-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-8);
   flex-wrap: wrap;
+}
+.activity-card-meta .eyebrow {
+  margin-bottom: 0;
+  margin-right: auto;
 }
 .locale-filter {
   display: flex;
@@ -53,18 +73,34 @@
   border-radius: 16px;
   color: var(--primary);
   flex-shrink: 0;
+  padding: 4px;
+}
+.activity-theme-svg {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  height: auto;
+}
+.activity-theme-svg--compact {
+  width: 54px;
+  height: 36px;
+}
+.activity-theme-svg--cover {
+  width: 100%;
+  height: 100%;
 }
 .activity-thumbnail b {
   font-size: 1.25rem;
   letter-spacing: 0.05em;
 }
 /* Catalog covers follow the broad reference image area; compact rows retain
-   their original geometry and both variants use the existing authored artwork. */
+   their original geometry and both variants use theme-matched pack artwork. */
 .activity-cover {
   width: 100%;
   height: auto;
   aspect-ratio: 7 / 4;
   min-width: 0;
+  padding: var(--space-8);
   background: var(--subtle);
 }
 .step-number {

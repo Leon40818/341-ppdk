@@ -11,6 +11,6 @@ public final class LearningViews {
     public static LearningBundleResponseDTO bundle(LearningBundleVO b) {
         var s=b.student();var settings=b.settings();
         return new LearningBundleResponseDTO(b.contextId().value(),b.bundleVersion(),b.bundleDigest(),new BundleStudentDTO(s.id().value(),s.alias(),s.avatarKey().name(),s.ownerTeacherId().value()),
-                new SupportSettingsDTO(settings.optionCount(),settings.soundEnabled(),settings.celebrationEnabled(),settings.rewardKind().name()),b.planRevisionId(),b.activities().stream().map(ActivityViews::definition).toList());
+                new SupportSettingsDTO(settings.optionCount(),settings.soundEnabled(),settings.celebrationEnabled(),settings.rewardKind().name(),settings.language()),b.planRevisionId(),b.activities().stream().map(ActivityViews::definition).toList());
     }
 }

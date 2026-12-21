@@ -8,6 +8,7 @@ export function Notice({
   action,
   live,
   id,
+  hideIcon = false,
 }: {
   title: string;
   children?: ReactNode;
@@ -15,6 +16,7 @@ export function Notice({
   action?: ReactNode;
   live?: 'alert' | 'status' | 'none';
   id?: string;
+  hideIcon?: boolean;
 }) {
   let artwork = 'info';
   if (tone === 'success') artwork = 'check';
@@ -23,9 +25,11 @@ export function Notice({
   const role = live === 'none' ? undefined : (live ?? defaultRole);
   return (
     <div id={id} className={`notice ${tone}`} role={role}>
-      <span className="notice-icon">
-        <Icon name={artwork} />
-      </span>
+      {!hideIcon && (
+        <span className="notice-icon">
+          <Icon name={artwork} />
+        </span>
+      )}
       <div>
         <strong>{title}</strong>
         {children && <div>{children}</div>}

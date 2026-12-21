@@ -28,7 +28,7 @@
   }
 }
 .settings-loading {
-  min-height: 188px;
+  min-height: 340px;
 }
 .settings-summary--compact > div {
   grid-template-columns: var(--space-48) minmax(0, 1fr);

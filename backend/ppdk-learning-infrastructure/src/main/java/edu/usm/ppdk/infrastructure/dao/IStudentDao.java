@@ -10,6 +10,8 @@ public interface IStudentDao {
     StudentProfilePO findOwned(@Param("owner") String owner, @Param("id") String id);
     StudentProfilePO lockOwned(@Param("owner") String owner, @Param("id") String id);
     List<StudentProfilePO> pageOwned(@Param("owner") String owner, @Param("includeArchived") boolean includeArchived,
+                                      @Param("qPattern") String qPattern, @Param("sortBy") String sortBy,
+                                      @Param("sortDir") String sortDir,
                                       @Param("limit") int limit, @Param("offset") long offset);
     int insert(StudentProfilePO profile);
     boolean seedOwnerExists(@Param("owner") String owner);

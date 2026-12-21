@@ -51,7 +51,10 @@ input[type='date']:focus-within {
 }
 h1,
 h2,
-h3,
+h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 p {
   margin: 0;
 }
@@ -113,6 +116,7 @@ hr {
 button,
 summary {
   max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .sr-only:where(:not(:focus-within, :active)) {
   position: absolute !important;
