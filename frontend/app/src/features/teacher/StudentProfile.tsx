@@ -4,18 +4,17 @@ import { api, ApiError } from '../../api/client';
 import type { Student } from '../../api/types';
 import { useQuery } from '../../api/useQuery';
 import { Button } from '../../components/Button';
-import { StudentWorkspaceNav } from '../../components/StudentWorkspaceNav';
+import { StudentBreadcrumb, StudentWorkspaceNav } from '../../components/StudentWorkspaceNav';
 import { Dialog, Identity, Notice } from '../../components/ui';
+import { localeBadge, localeLabel } from '../shared/ActivityPresentation';
+import { readCachedStudent, rememberStudent } from '../shared/student-cache';
 import { ProfileActions, ProfilePanels } from './ProfilePresentation';
 import { StudentEditor } from './StudentEditor';
 import { allLocal, type LocalContext } from '../../storage/database';
 export function StudentProfile({ studentId }: { studentId: string }) {
   const result = useQuery('student:' + studentId, async () => {
-    const [student, plan, catalog] = await Promise.all([
-      api.student(studentId),
-      api.plan(studentId),
-      api.activities(),
-    ]);
+    const [student, plan] = await Promise.all([api.student(studentId), api.plan(studentId)]);
+    const catalog = await api.activities(student.settings.language === 'ms' ? 'ms' : 'en');
     return { student, plan, catalog };
   });
   const [editing, setEditing] = useState(false);
@@ -31,6 +30,11 @@ export function StudentProfile({ studentId }: { studentId: string }) {
     }
   }, [archiveStale]);
   const student = result.data?.student;
+  const cachedStudent = readCachedStudent(studentId);
+  const displayStudent = student ?? cachedStudent;
+  useEffect(() => {
+    rememberStudent(student);
+  }, [student]);
   const known = useQuery('profile-known:' + studentId, async () => {
     const session = await api.session();
     if (session.mode !== 'TEACHER') throw new Error('Teacher identity is unavailable.');
@@ -88,11 +92,34 @@ export function StudentProfile({ studentId }: { studentId: string }) {
   }
   return (
     <>
-      <nav className="breadcrumb" aria-label="Breadcrumb">
-        <a href="/teacher/students">Students</a>
-        <span aria-hidden="true">›</span>
-        <span aria-current="page">Profile</span>
-      </nav>
+      <StudentBreadcrumb
+        studentId={studentId}
+        studentAlias={displayStudent?.alias}
+        active="Overview"
+      />
+      {!result.error && (
+        <>
+          <Identity
+            title={displayStudent?.alias ?? 'Student'}
+            alias={displayStudent?.alias}
+            avatarKey={displayStudent?.avatarKey}
+            loading={result.loading && !displayStudent}
+            subtitle={student ? `Overview · ${localeLabel(student.settings.language)}` : 'Overview'}
+            backHref="/teacher/students"
+            backLabel="Back to students"
+          >
+            {student && (
+              <span
+                className="badge locale-badge"
+                aria-label={`Instructional language: ${localeLabel(student.settings.language)}`}
+              >
+                {localeBadge(student.settings.language)} · {localeLabel(student.settings.language)}
+              </span>
+            )}
+          </Identity>
+          <StudentWorkspaceNav studentId={studentId} active="Overview" />
+        </>
+      )}
       {result.loading && <p role="status">Loading profile…</p>}
       {result.error && (
         <Notice
@@ -105,13 +132,6 @@ export function StudentProfile({ studentId }: { studentId: string }) {
       )}
       {student && result.data && (
         <>
-          <Identity
-            title={student.alias}
-            alias={student.alias}
-            avatarKey={student.avatarKey}
-            subtitle="Overview"
-          />
-          <StudentWorkspaceNav studentId={studentId} active="Overview" />
           {student.archived && (
             <Notice title="Archived profile" tone="neutral">
               History is retained. An existing learning arrangement is not automatically closed.

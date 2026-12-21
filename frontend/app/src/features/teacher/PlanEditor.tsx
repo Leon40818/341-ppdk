@@ -1,13 +1,14 @@
 import { ErrorDetails } from '../../components/ErrorDetails';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../../api/client';
 import { useQuery } from '../../api/useQuery';
 import type { DTO } from '../../api/types';
 import { navigate } from '../../routes/navigation';
 import { useNavigationGuard, type NavigationIntent } from '../../routes/useNavigationGuard';
 import { Button } from '../../components/Button';
-import { StudentWorkspaceNav } from '../../components/StudentWorkspaceNav';
+import { StudentBreadcrumb, StudentWorkspaceNav } from '../../components/StudentWorkspaceNav';
 import { ActivityRow, Dialog, Identity, Notice, Panel, Popover } from '../../components/ui';
+import { readCachedStudent, rememberStudent } from '../shared/student-cache';
 import { QuickPreview } from './QuickPreview';
 
 type Entry = DTO['PlanEntry'];
@@ -18,16 +19,21 @@ export function ActivitySelection({
   onChange,
   disabled = false,
   returnTo,
+  locale = 'en',
+  emptyMessage,
+  children,
 }: {
   entries: Entry[];
   catalog: DTO['ActivityCatalog'];
   onChange: (entries: Entry[]) => void;
   disabled?: boolean;
   returnTo?: string;
+  locale?: 'en' | 'ms';
+  emptyMessage?: string;
+  children?: ReactNode;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [announcement, setAnnouncement] = useState('');
-  const [localeFilter, setLocaleFilter] = useState<'ALL' | 'en' | 'ms'>('ALL');
   const pendingFocus = useRef<
     { activityId?: string; action: 'up' | 'down' | 'remove'; index: number } | undefined
   >(undefined);
@@ -89,96 +95,13 @@ export function ActivitySelection({
     onChange(entries.filter((_, i) => i !== index));
   }
   return (
-    <div className="stack" ref={rootRef}>
+    <div className="plan-workspace-grid" ref={rootRef}>
       <p className="sr-only" role="status" aria-live="polite">
         {announcement}
       </p>
-      <Panel title={`Selected activities · ${entries.length} / 3`}>
-        <p className="muted">
-          Choose 1–3 different activities. Use Up and Down to set their order.
-        </p>
-        {entries.map((entry, index) => {
-          const activity = catalog.items.find(
-            (a) => a.id === entry.activityId && a.version === entry.activityVersion,
-          );
-          const title = activity?.title ?? `${entry.activityId} · Version ${entry.activityVersion}`;
-          const controls = (
-            <div className="row plan-entry-controls">
-              <Button
-                variant="quiet"
-                data-plan-action="up"
-                data-activity-id={entry.activityId}
-                aria-label={`Move ${title} up`}
-                disabled={disabled || index === 0}
-                onClick={() => move(index, -1)}
-              >
-                <span aria-hidden="true">↑ </span>Up
-              </Button>
-              <Button
-                variant="quiet"
-                data-plan-action="down"
-                data-activity-id={entry.activityId}
-                aria-label={`Move ${title} down`}
-                disabled={disabled || index === entries.length - 1}
-                onClick={() => move(index, 1)}
-              >
-                <span aria-hidden="true">↓ </span>Down
-              </Button>
-              <Button
-                variant="quiet"
-                data-plan-action="remove"
-                data-activity-id={entry.activityId}
-                aria-label={`Remove ${title}`}
-                disabled={disabled}
-                onClick={() => remove(index)}
-              >
-                Remove
-              </Button>
-            </div>
-          );
-          return activity ? (
-            <ActivityRow activity={activity} index={index} key={entry.activityId}>
-              {controls}
-            </ActivityRow>
-          ) : (
-            <div className="activity-row" key={entry.activityId}>
-              <p>
-                {index + 1}. {title}
-              </p>
-              {controls}
-            </div>
-          );
-        })}
-        {!entries.length && (
-          <p className="empty">Choose at least 1 activity below before saving.</p>
-        )}
-      </Panel>
-      <Panel title="Available activities">
-        <div
-          className="locale-filter"
-          role="group"
-          aria-label="Filter available activities by language"
-        >
-          {(
-            [
-              ['ALL', 'All'],
-              ['en', 'EN'],
-              ['ms', 'BM'],
-            ] as const
-          ).map(([value, label]) => (
-            <Button
-              key={value}
-              variant="quiet"
-              aria-pressed={localeFilter === value}
-              onClick={() => setLocaleFilter(value)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
-        {catalog.items
-          .filter((activity) => localeFilter === 'ALL' || activity.locale === localeFilter)
-          .map((activity) => {
+      <div className="plan-column-available">
+        <Panel title="Available activities">
+          {catalog.items.map((activity) => {
             const selected = entries.some((entry) => entry.activityId === activity.id);
             let label = 'Add';
             let accessibleName = `Add ${activity.title}`;
@@ -189,6 +112,7 @@ export function ActivitySelection({
               label = '3 selected';
               accessibleName = `3 selected: ${activity.title}`;
             }
+            const resolvedLocale = activity.locale === 'ms' ? 'ms' : locale;
             return (
               <ActivityRow activity={activity} key={activity.id}>
                 <div className="plan-picker-controls">
@@ -210,6 +134,7 @@ export function ActivitySelection({
                     <QuickPreview
                       activityId={activity.id}
                       version={activity.version}
+                      locale={resolvedLocale}
                       returnTo={returnTo}
                     />
                   </Popover>
@@ -217,19 +142,73 @@ export function ActivitySelection({
               </ActivityRow>
             );
           })}
-        {catalog.items.length > 0 &&
-          catalog.items.filter(
-            (activity) => localeFilter === 'ALL' || activity.locale === localeFilter,
-          ).length === 0 && (
-            <div className="empty">
-              <p>No activities match this language filter.</p>
-              <Button variant="quiet" onClick={() => setLocaleFilter('ALL')}>
-                Show all languages
-              </Button>
-            </div>
+          {!catalog.items.length && (
+            <p>No activities are available. The saved selection is kept.</p>
           )}
-        {!catalog.items.length && <p>No activities are available. The saved selection is kept.</p>}
-      </Panel>
+        </Panel>
+      </div>
+      <div className="stack plan-column-selected">
+        <Panel title={`Selected activities · ${entries.length} / 3`}>
+          <p className="muted">Arrange up to 3 activities in teaching order.</p>
+          {entries.map((entry, index) => {
+            const activity = catalog.items.find(
+              (a) => a.id === entry.activityId && a.version === entry.activityVersion,
+            );
+            const title =
+              activity?.title ?? `${entry.activityId} · Version ${entry.activityVersion}`;
+            const controls = (
+              <div className="row plan-entry-controls">
+                <Button
+                  variant="quiet"
+                  data-plan-action="up"
+                  data-activity-id={entry.activityId}
+                  aria-label={`Move ${title} up`}
+                  disabled={disabled || index === 0}
+                  onClick={() => move(index, -1)}
+                >
+                  <span aria-hidden="true">↑ </span>Up
+                </Button>
+                <Button
+                  variant="quiet"
+                  data-plan-action="down"
+                  data-activity-id={entry.activityId}
+                  aria-label={`Move ${title} down`}
+                  disabled={disabled || index === entries.length - 1}
+                  onClick={() => move(index, 1)}
+                >
+                  <span aria-hidden="true">↓ </span>Down
+                </Button>
+                <Button
+                  variant="quiet"
+                  data-plan-action="remove"
+                  data-activity-id={entry.activityId}
+                  aria-label={`Remove ${title}`}
+                  disabled={disabled}
+                  onClick={() => remove(index)}
+                >
+                  Remove
+                </Button>
+              </div>
+            );
+            return activity ? (
+              <ActivityRow activity={activity} index={index} key={entry.activityId}>
+                {controls}
+              </ActivityRow>
+            ) : (
+              <div className="activity-row" key={entry.activityId}>
+                <p>
+                  {index + 1}. {title}
+                </p>
+                {controls}
+              </div>
+            );
+          })}
+          {!entries.length && (
+            <p className="empty">{emptyMessage ?? 'Choose at least 1 activity before saving.'}</p>
+          )}
+        </Panel>
+        {children}
+      </div>
     </div>
   );
 }
@@ -257,14 +236,30 @@ export function PlanSummary({
 }
 
 export function PlanEditor({ studentId }: { studentId: string }) {
-  const result = useQuery('plan:' + studentId, async () => {
-    const [student, plan, catalog] = await Promise.all([
-      api.student(studentId),
-      api.plan(studentId),
-      api.activities(),
-    ]);
-    return { student, plan, catalog };
+  const baseResult = useQuery('plan-base:' + studentId, async () => {
+    const [student, plan] = await Promise.all([api.student(studentId), api.plan(studentId)]);
+    return { student, plan };
   });
+  const activeLocale = baseResult.data?.student.settings.language === 'ms' ? 'ms' : 'en';
+  const catalogResult = useQuery(`plan-catalog:${studentId}:${activeLocale}`, () =>
+    api.activities(activeLocale),
+  );
+  const result = {
+    loading: baseResult.loading || (!catalogResult.data && catalogResult.loading),
+    error: baseResult.error ?? catalogResult.error,
+    reload: () => {
+      baseResult.reload();
+      catalogResult.reload();
+    },
+    data:
+      baseResult.data && catalogResult.data
+        ? {
+            student: baseResult.data.student,
+            plan: baseResult.data.plan,
+            catalog: catalogResult.data,
+          }
+        : undefined,
+  };
   const [entries, setEntries] = useState<Entry[]>([]);
   const [initial, setInitial] = useState('[]');
   const [busy, setBusy] = useState(false);
@@ -281,11 +276,14 @@ export function PlanEditor({ studentId }: { studentId: string }) {
     }
   }, [stale]);
   useEffect(() => {
-    if (result.data) {
-      setEntries(result.data.plan.entries);
-      setInitial(JSON.stringify(result.data.plan.entries));
+    if (baseResult.data) {
+      rememberStudent(baseResult.data.student);
+      setEntries(baseResult.data.plan.entries);
+      setInitial(JSON.stringify(baseResult.data.plan.entries));
     }
-  }, [result.data]);
+  }, [baseResult.data]);
+  const cachedStudent = readCachedStudent(studentId);
+  const displayStudent = baseResult.data?.student ?? cachedStudent;
   const dirty = JSON.stringify(entries) !== initial;
   useNavigationGuard(
     () => !allowNavigation.current && (busy || dirty),
@@ -315,8 +313,8 @@ export function PlanEditor({ studentId }: { studentId: string }) {
     if (
       busy ||
       stale ||
-      entries.length < 1 ||
       entries.length > 3 ||
+      (!entries.length && !dirty) ||
       new Set(entries.map((e) => e.activityId)).size !== entries.length
     )
       return;
@@ -345,15 +343,36 @@ export function PlanEditor({ studentId }: { studentId: string }) {
       setBusy(false);
     }
   }
+  function requestBackToStudents() {
+    if (busy) return;
+    if (dirty) {
+      destination.current = { path: '/teacher/students' };
+      setLeaving(true);
+    } else {
+      navigate('/teacher/students');
+    }
+  }
   return (
     <>
-      <nav className="breadcrumb" aria-label="Breadcrumb">
-        <a href="/teacher/students">Students</a>
-        <span aria-hidden="true">›</span>
-        <a href={`/teacher/students/${studentId}`}>{result.data?.student.alias ?? 'Overview'}</a>
-        <span aria-hidden="true">›</span>
-        <span aria-current="page">Activities</span>
-      </nav>
+      <StudentBreadcrumb
+        studentId={studentId}
+        studentAlias={displayStudent?.alias}
+        active="Activities"
+      />
+      {!result.error && (
+        <>
+          <Identity
+            title="Activities"
+            loading={result.loading && !displayStudent}
+            alias={displayStudent?.alias}
+            avatarKey={displayStudent?.avatarKey}
+            onBack={requestBackToStudents}
+            backLabel="Back to students"
+            backDisabled={busy}
+          />
+          <StudentWorkspaceNav studentId={studentId} active="Activities" />
+        </>
+      )}
       {result.loading && <p role="status">Loading activities…</p>}
       {result.error && (
         <Notice
@@ -366,31 +385,26 @@ export function PlanEditor({ studentId }: { studentId: string }) {
       )}
       {result.data && (
         <>
-          <Identity
-            title="Activities"
-            alias={result.data.student.alias}
-            avatarKey={result.data.student.avatarKey}
-          />
-          <StudentWorkspaceNav studentId={studentId} active="Activities" />
           <h2 className="section-gap">Activities for the next learning session</h2>
-          <p className="section-gap muted">
-            Applies to the next learning session. A current learning session keeps its frozen
-            activities and settings.
-          </p>
           {result.data.student.archived ? (
             <Notice title="Archived profile" tone="neutral">
               Activities are read only.
               <PlanSummary entries={result.data.plan.entries} catalog={result.data.catalog} />
             </Notice>
           ) : (
-            <>
-              <ActivitySelection
-                entries={entries}
-                catalog={result.data.catalog}
-                onChange={setEntries}
-                disabled={busy}
-                returnTo={`/teacher/students/${studentId}/plan`}
-              />
+            <ActivitySelection
+              entries={entries}
+              catalog={result.data.catalog}
+              locale={activeLocale}
+              onChange={setEntries}
+              disabled={busy}
+              returnTo={`/teacher/students/${studentId}/plan`}
+              emptyMessage={
+                dirty
+                  ? 'No activities selected. Save to clear the next session plan.'
+                  : 'Choose 1–3 activities in teaching order.'
+              }
+            >
               {error && (
                 <Notice title="Activities not saved" tone="danger">
                   {error}
@@ -463,12 +477,12 @@ export function PlanEditor({ studentId }: { studentId: string }) {
                 <Button
                   onClick={() => void save()}
                   pending={busy}
-                  disabled={!entries.length || stale}
+                  disabled={stale || (!entries.length && !dirty)}
                 >
                   {busy ? 'Saving…' : 'Save activities'}
                 </Button>
               </div>
-            </>
+            </ActivitySelection>
           )}
         </>
       )}
