@@ -15,9 +15,10 @@ import { useQuery } from '../../api/useQuery';
 import { navigate } from '../../routes/navigation';
 import { createDraft, type Draft } from './draft';
 import { markFreshAttempt } from './useLearning';
+import { primeAudioGesture } from '../../media/audio';
 import { useOnline } from '../../routes/useOnline';
 import { Avatar } from '../shared/Identity';
-import { learnerCopy, resolveLearnerLocale } from './learner-copy';
+import { learnerCopy, resolveBundleLocale } from './learner-copy';
 import { orderedPlan } from './plan';
 import { SoundToggle, useSound } from './useSound';
 
@@ -37,13 +38,9 @@ export function LearnerPlan({ local }: { local: LocalContext }) {
   const recommended = plan.active
     ? local.bundle.activities.find((activity) => activity.id === plan.active?.envelope.activityId)
     : plan.next;
-  const planLocale =
-    local.bundle.activities.length > 0 &&
-    local.bundle.activities.every((activity) => activity.locale === 'ms')
-      ? 'ms'
-      : 'en';
+  const planLocale = resolveBundleLocale(local.bundle, recommended?.locale);
   const copy = learnerCopy(planLocale);
-  const recLocale = resolveLearnerLocale(recommended?.locale);
+  const recLocale = resolveBundleLocale(local.bundle, recommended?.locale);
   const recCopy = learnerCopy(recLocale);
   useEffect(() => {
     document.querySelector<HTMLElement>('.learning-plan-title')?.focus();
@@ -55,7 +52,18 @@ export function LearnerPlan({ local }: { local: LocalContext }) {
     setError('');
     try {
       if (plan.active) await saveDraft({ ...plan.active, paused: true }, local);
-      await beginAdultHelp(local);
+      await beginAdultHelp(local, {
+        originReason: recommended ? 'plan' : 'all_ended',
+        returnPath: '/learn',
+        ...(plan.active && recommended
+          ? {
+              activityId: recommended.id,
+              activityTitle: recommended.title,
+              itemIndex: plan.active.index + 1,
+              itemCount: recommended.itemCount,
+            }
+          : {}),
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Ask teacher could not open. Try again.');
     } finally {
@@ -65,6 +73,7 @@ export function LearnerPlan({ local }: { local: LocalContext }) {
   }
   async function start() {
     if (writing.current || !recommended || drafts.loading || drafts.error) return;
+    if (sound.enabled) primeAudioGesture();
     if (plan.active) {
       navigate('/learn/attempt/' + plan.active.envelope.attemptId);
       return;

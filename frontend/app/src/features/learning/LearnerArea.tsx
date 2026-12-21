@@ -124,7 +124,10 @@ export default function LearnerArea({ session, path }: { session: LearnerSession
         throw new Error(
           'Saved session unavailable. Keep this browser data and ask the original teacher.',
         );
-      await beginAdultHelp(stored);
+      await beginAdultHelp(stored, {
+        originReason: 'recovery',
+        returnPath: '/learn',
+      });
     } catch (e) {
       setHelpError(e instanceof Error ? e.message : 'Ask teacher could not open.');
     } finally {

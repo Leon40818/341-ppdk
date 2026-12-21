@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { PageFrame } from '../../components/PageFrame';
 import { PauseStopGate, type PausePanel } from '../../components/PauseStopGate';
 import { Button } from '../../components/Button';
-import { Icon, Notice } from '../../components/ui';
+import { Notice } from '../../components/ui';
 import type { LocalContext } from '../../storage/database';
-import { LearningStage, LearningSupports } from './LearningStage';
-import { learnerCopy, resolveLearnerLocale } from './learner-copy';
+import { LearningStage, LearningSupports, resolveEffectiveHelpStep } from './LearningStage';
+import { learnerCopy, resolveBundleLocale } from './learner-copy';
 import { useLearning } from './useLearning';
 import { useOnline } from '../../routes/useOnline';
 import { SoundToggle } from './useSound';
@@ -42,8 +42,12 @@ export function LearningAttempt({ attemptId, local }: { attemptId: string; local
       lastFocused.current = focusKey;
     }
   }, [focusKey, focusTarget, disabled]);
-  const locale = resolveLearnerLocale(activity?.locale);
+  const locale = resolveBundleLocale(local.bundle, activity?.locale);
   const copy = learnerCopy(locale);
+  const effectiveHelpStep =
+    item && draft && outcome
+      ? resolveEffectiveHelpStep(item, outcome.hinted, outcome.demonstrated, draft.helpStep)
+      : 0;
   if (!draft || !item || !activity || !outcome)
     return (
       <PageFrame className="learner-main" lang={copy.lang}>
@@ -123,6 +127,15 @@ export function LearningAttempt({ attemptId, local }: { attemptId: string; local
             {copy.attempt.questionProgress(draft.index + 1, activity.itemCount)}
           </p>
         </div>
+        <SoundToggle
+          sound={learning.sound}
+          disabled={disabled}
+          iconOnly
+          label={copy.sound.label}
+          onLabel={copy.sound.on}
+          offLabel={copy.sound.off}
+          mutedNoticeLabel={copy.sound.mutedNotice}
+        />
       </div>
       {notices}
       {draft.paused && !draft.terminal ? (
@@ -151,11 +164,18 @@ export function LearningAttempt({ attemptId, local }: { attemptId: string; local
             order={draft.order}
             hinted={outcome.hinted}
             demonstrated={outcome.demonstrated}
+            helpStep={effectiveHelpStep}
             terminal={learning.terminal}
             locked={disabled}
             feedback={feedback}
             feedbackSeq={feedbackSeq}
             copy={copy.stage}
+            sound={learning.sound.enabled && learning.sound.ready}
+            soundBusy={learning.sound.busy}
+            isPlaying={learning.sound.isPlaying}
+            replayLabel={copy.supports.replay}
+            onReplay={() => void learning.replay()}
+            onMutedReplay={() => learning.sound.remindMuted()}
             onChoose={learning.choose}
             onUndo={learning.undo}
             onCheck={() =>
@@ -175,46 +195,22 @@ export function LearningAttempt({ attemptId, local }: { attemptId: string; local
               </Button>
             )}
           </div>
-          <div className="learning-skip">
-            <Button
-              learner
-              variant="quiet"
-              disabled={disabled || learning.terminal}
-              onClick={() => learning.event({ kind: 'SKIP' })}
-            >
-              <Icon name="skip" /> {copy.attempt.skipQuestion}
-            </Button>
-          </div>
           <LearningSupports
-            sound={learning.sound.enabled && learning.sound.ready}
-            soundBusy={learning.sound.busy}
-            helpUsed={outcome.hinted || outcome.demonstrated}
+            helpStep={effectiveHelpStep}
             disabled={disabled || learning.terminal}
             breakDisabled={disabled}
+            skipDisabled={disabled || learning.terminal}
+            skipLabel={copy.attempt.skipQuestion}
             copy={copy.supports}
-            onReplay={() => void learning.replay(false)}
-            onEnableAndReplay={() => void learning.replay(true)}
-            onHelp={() =>
-              learning.event({
-                kind: item.type === 'SELECT_ONE' ? 'HINT_REVEALED' : 'DEMO_REVEALED',
-              })
-            }
+            onHelp={() => void learning.help()}
             onBreak={() => {
               setPanel('pause');
               learning.pause();
             }}
+            onSkip={() => learning.event({ kind: 'SKIP' })}
           />
         </>
       )}
-      <div className="learner-bottom-sound">
-        <SoundToggle
-          sound={learning.sound}
-          disabled={disabled}
-          label={copy.sound.label}
-          onLabel={copy.sound.on}
-          offLabel={copy.sound.off}
-        />
-      </div>
       <p className="learning-save-status">{saveStatus}</p>
       {!online && <p className="muted">{copy.attempt.offlineNote}</p>}
     </PageFrame>

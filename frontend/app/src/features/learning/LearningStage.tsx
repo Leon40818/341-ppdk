@@ -4,10 +4,13 @@ import { Button } from '../../components/Button';
 import { Icon, Notice } from '../../components/ui';
 import { orderedDisplayChoices } from './display-order';
 import { CachedImage } from '../../media/CachedImage';
+import { splitInstructionKeyword } from './instruction-keyword';
+import { PromptReplaySvg } from './useSound';
 
 export type StageCopy = {
   correct: string;
   hintBadge: string;
+  nextStepBadge: string;
   selectedBadge: string;
   stepLabel: (step: number) => string;
   stepSelected: (label: string, step: number) => string;
@@ -15,8 +18,15 @@ export type StageCopy = {
   stepHeading: (step: number) => string;
   chooseCard: string;
   selectedOrderAria: string;
+  hintStep1Title: string;
+  hintStep1ThreeOptionsBody: string;
+  hintStep1TwoOptionsBody: string;
   hintTitle: string;
   hintBody: (label: string) => string;
+  orderStep1Title: string;
+  orderStep1Body: string;
+  orderStep1FullTitle: string;
+  orderStep1FullBody: string;
   exampleTitle: string;
   doneWithExample: string;
   undoLastCard: string;
@@ -27,6 +37,7 @@ export type SupportsCopy = {
   replay: string;
   turnOnAndReplay: string;
   help: string;
+  moreHelp: string;
   helpShown: string;
   breakLabel: string;
 };
@@ -34,6 +45,7 @@ export type SupportsCopy = {
 export const defaultStageCopy: StageCopy = {
   correct: "That's right",
   hintBadge: 'Hint',
+  nextStepBadge: 'Next step',
   selectedBadge: 'Selected',
   stepLabel: (step) => `Step ${step}`,
   stepSelected: (label, step) => `${label}, selected as step ${step}`,
@@ -41,8 +53,16 @@ export const defaultStageCopy: StageCopy = {
   stepHeading: (step) => `Step ${step}`,
   chooseCard: 'Choose a card',
   selectedOrderAria: 'Your selected order',
+  hintStep1Title: 'Try looking again',
+  hintStep1ThreeOptionsBody: 'One extra picture is dimmed. Choose from the remaining pictures.',
+  hintStep1TwoOptionsBody: 'Look closely at the highlighted word.',
   hintTitle: 'Here is a little help',
   hintBody: (label) => `Look for ${label}.`,
+  orderStep1Title: 'Next step highlighted',
+  orderStep1Body: 'Tap the highlighted card to place the next step.',
+  orderStep1FullTitle: 'Check your order',
+  orderStep1FullBody:
+    'Tap Check to test this order, Undo last card to change a step, or More help for an example.',
   exampleTitle: "Let's look at the steps together",
   doneWithExample: 'Done with example',
   undoLastCard: 'Undo last card',
@@ -53,6 +73,7 @@ export const defaultSupportsCopy: SupportsCopy = {
   replay: 'Replay',
   turnOnAndReplay: 'Turn on & replay',
   help: 'Help',
+  moreHelp: 'More help',
   helpShown: 'Help shown',
   breakLabel: 'Break',
 };
@@ -68,23 +89,49 @@ type Props = {
   order: string[];
   hinted: boolean;
   demonstrated: boolean;
+  helpStep?: 0 | 1 | 2;
   terminal: boolean;
   locked?: boolean;
   feedback?: string;
   feedbackSeq?: number;
   copy?: StageCopy;
+  sound?: boolean;
+  soundBusy?: boolean;
+  isPlaying?: boolean;
+  replayLabel?: string;
+  turnOnAndReplayLabel?: string;
+  onReplay?: () => void;
+  onMutedReplay?: () => void;
+  onEnableAndReplay?: () => void;
   onChoose: (id: string) => void;
   onUndo: () => void;
   onCheck: () => void;
   onExampleDone: () => void;
 };
+
+export function resolveEffectiveHelpStep(
+  item: Item,
+  hinted: boolean,
+  demonstrated: boolean,
+  helpStep?: 0 | 1 | 2,
+): 0 | 1 | 2 {
+  if (item.type === 'ORDER_STEPS') {
+    if (demonstrated) return 2;
+    return helpStep === 1 ? 1 : 0;
+  }
+  if (!hinted) return 0;
+  return helpStep === 1 ? 1 : 2;
+}
+
 function ChoiceCard({
   choice,
   choiceIndex,
+  dimmedChoiceId,
+  nextStepChoiceId,
+  effectiveHelpStep,
   item,
   selected,
   order,
-  hinted,
   demonstrated,
   terminal,
   locked,
@@ -92,13 +139,22 @@ function ChoiceCard({
   copy = defaultStageCopy,
   onChoose,
   onResourceFailure,
-}: Props & { choice: DTO['Choice']; choiceIndex: number }) {
+}: Props & {
+  choice: DTO['Choice'];
+  choiceIndex: number;
+  dimmedChoiceId?: string;
+  nextStepChoiceId?: string;
+  effectiveHelpStep: 0 | 1 | 2;
+}) {
+  const isDimmed = !terminal && choice.id === dimmedChoiceId;
+  const isNextStep = !terminal && !demonstrated && choice.id === nextStepChoiceId;
   const { isOrder, position, isSelected, resolved, isHint, cardDisabled } = choiceState({
     choice,
     item,
     selected,
     order,
-    hinted,
+    effectiveHelpStep,
+    isDimmed,
     demonstrated,
     terminal,
     locked,
@@ -112,12 +168,19 @@ function ChoiceCard({
     else accessibleName = copy.stepAdd(choice.label);
   }
   const describedBy =
-    [isHint && `choice-hint-${choice.id}`, resolved && `choice-resolved-${choice.id}`]
+    [
+      isHint && `choice-hint-${choice.id}`,
+      isNextStep && `choice-next-${choice.id}`,
+      resolved && `choice-resolved-${choice.id}`,
+    ]
       .filter(Boolean)
       .join(' ') || undefined;
   return (
     <button
-      className={`choice-card ${isSelected ? 'selected' : ''} ${isOrder && position >= 0 ? 'placed' : ''} ${resolved ? 'resolved' : ''} ${isHint ? 'hinted' : ''}`}
+      className={`choice-card ${isSelected ? 'selected' : ''} ${isOrder && position >= 0 ? 'placed' : ''} ${resolved ? 'resolved' : ''} ${isHint ? 'hinted' : ''} ${isDimmed ? 'dimmed' : ''} ${isNextStep ? 'next-step-cue' : ''}`}
+      data-help-dimmed={isDimmed ? 'true' : undefined}
+      data-help-target={isHint ? 'true' : undefined}
+      data-help-next-step={isNextStep ? 'true' : undefined}
       disabled={cardDisabled}
       onClick={() => onChoose(choice.id)}
       aria-label={accessibleName}
@@ -132,6 +195,11 @@ function ChoiceCard({
           {copy.hintBadge}
         </span>
       )}
+      {isNextStep && (
+        <span id={`choice-next-${choice.id}`} className="badge hint-badge next-step-badge">
+          {copy.nextStepBadge}
+        </span>
+      )}
       {position >= 0 && <span className="badge">{copy.selectedBadge}</span>}
       {resolved && <span id={`choice-resolved-${choice.id}`}>{copy.correct}</span>}
     </button>
@@ -142,7 +210,8 @@ function choiceState({
   item,
   selected,
   order,
-  hinted,
+  effectiveHelpStep,
+  isDimmed,
   demonstrated,
   terminal,
   locked,
@@ -150,28 +219,20 @@ function choiceState({
   copy = defaultStageCopy,
 }: Pick<
   Props,
-  | 'item'
-  | 'selected'
-  | 'order'
-  | 'hinted'
-  | 'demonstrated'
-  | 'terminal'
-  | 'locked'
-  | 'feedback'
-  | 'copy'
-> & { choice: DTO['Choice'] }) {
+  'item' | 'selected' | 'order' | 'demonstrated' | 'terminal' | 'locked' | 'feedback' | 'copy'
+> & { choice: DTO['Choice']; effectiveHelpStep: 0 | 1 | 2; isDimmed: boolean }) {
   const isOrder = item.type === 'ORDER_STEPS';
   const position = demonstrated && isOrder ? -1 : order.indexOf(choice.id);
   const isSelected = selected === choice.id || position >= 0;
   const resolved = isResolved(terminal, feedback, selected, choice.id, copy.correct);
-  const isHint = isHintedChoice(hinted, item, choice.id);
+  const isHint = isHintedChoice(effectiveHelpStep, item, choice.id);
   return {
     isOrder,
     position,
     isSelected,
     resolved,
     isHint,
-    cardDisabled: locked || terminal || demonstrated || (isOrder && position >= 0),
+    cardDisabled: locked || terminal || demonstrated || isDimmed || (isOrder && position >= 0),
   };
 }
 function isResolved(
@@ -183,8 +244,8 @@ function isResolved(
 ) {
   return terminal && feedback === correctText && selected === id;
 }
-function isHintedChoice(hinted: boolean, item: Item, id: string) {
-  return hinted && item.type === 'SELECT_ONE' && id === item.correctChoiceId;
+function isHintedChoice(effectiveHelpStep: 0 | 1 | 2, item: Item, id: string) {
+  return effectiveHelpStep >= 2 && item.type === 'SELECT_ONE' && id === item.correctChoiceId;
 }
 export function LearningStage(props: Props) {
   const {
@@ -219,19 +280,89 @@ export function LearningStage(props: Props) {
     itemIndex,
     demonstrated,
   );
+  const effectiveHelpStep = resolveEffectiveHelpStep(
+    item,
+    props.hinted,
+    demonstrated,
+    props.helpStep,
+  );
+  const dimmedChoiceId =
+    item.type === 'SELECT_ONE' && effectiveHelpStep >= 1 && choices.length === 3 && !props.terminal
+      ? (
+          choices.find(
+            (choice) => choice.id !== item.correctChoiceId && choice.id !== props.selected,
+          ) ?? choices.find((choice) => choice.id !== item.correctChoiceId)
+        )?.id
+      : undefined;
+  const candidateNextOrderId =
+    item.type === 'ORDER_STEPS' ? item.correctOrder[props.order.length] : undefined;
+  let nextStepChoiceId: string | undefined;
+  if (
+    item.type === 'ORDER_STEPS' &&
+    effectiveHelpStep === 1 &&
+    !demonstrated &&
+    !props.terminal &&
+    props.order.length < 3
+  ) {
+    nextStepChoiceId =
+      candidateNextOrderId && !props.order.includes(candidateNextOrderId)
+        ? candidateNextOrderId
+        : item.correctOrder.find((id) => !props.order.includes(id));
+  }
+  const showKeywordHighlight =
+    item.type === 'SELECT_ONE' && choices.length === 2 && effectiveHelpStep >= 1 && !props.terminal;
+  const instructionSplit =
+    showKeywordHighlight && item.type === 'SELECT_ONE' ? splitInstructionKeyword(item) : undefined;
+  const speakerDisabled = Boolean(props.locked || props.terminal || props.soundBusy);
+  const speakerAriaLabel = props.replayLabel ?? defaultSupportsCopy.replay;
+  const handleReplayClick = props.sound ? props.onReplay : (props.onMutedReplay ?? props.onReplay);
   return (
     <>
-      <h1 className="learner-instruction" tabIndex={-1}>
-        {item.instruction}
-      </h1>
+      <div className="learner-instruction-row">
+        <h1 className="learner-instruction" tabIndex={-1}>
+          {instructionSplit && instructionSplit.keyword ? (
+            <>
+              {instructionSplit.before}
+              <mark className="instruction-keyword">{instructionSplit.keyword}</mark>
+              {instructionSplit.after}
+            </>
+          ) : (
+            item.instruction
+          )}
+        </h1>
+        {(props.onReplay || props.onMutedReplay) && (
+          <button
+            type="button"
+            className="instruction-speaker-button"
+            aria-label={speakerAriaLabel}
+            data-sound-active={props.sound ? 'true' : 'false'}
+            disabled={speakerDisabled}
+            onClick={handleReplayClick}
+          >
+            <PromptReplaySvg
+              active={Boolean(props.sound)}
+              playing={Boolean(props.sound && props.isPlaying)}
+              size={28}
+            />
+          </button>
+        )}
+      </div>
       <div
         className={`choice-grid ${choices.length === 2 ? 'two' : ''} ${item.type === 'ORDER_STEPS' ? 'order-choices' : ''}`}
       >
         {choices.map((choice, choiceIndex) => (
-          <ChoiceCard key={choice.id} choice={choice} choiceIndex={choiceIndex} {...props} />
+          <ChoiceCard
+            key={choice.id}
+            choice={choice}
+            choiceIndex={choiceIndex}
+            dimmedChoiceId={dimmedChoiceId}
+            nextStepChoiceId={nextStepChoiceId}
+            effectiveHelpStep={effectiveHelpStep}
+            {...props}
+          />
         ))}
       </div>
-      <StageGuidance {...props} />
+      <StageGuidance {...props} effectiveHelpStep={effectiveHelpStep} />
       <div
         className="sr-only"
         role="status"
@@ -255,11 +386,12 @@ export function LearningStage(props: Props) {
     </>
   );
 }
-function StageGuidance(props: Props) {
+function StageGuidance(props: Props & { effectiveHelpStep: 0 | 1 | 2 }) {
   return (
     <>
       <OrderSlots {...props} />
       <HintGuidance {...props} />
+      <OrderStepOneGuidance {...props} />
       <ExampleGuidance {...props} />
       <OrderActions {...props} />
     </>
@@ -291,21 +423,55 @@ function OrderSlots({
     </>
   );
 }
-function HintGuidance({ item, hinted, copy = defaultStageCopy }: Props) {
+function HintGuidance({
+  item,
+  optionCount,
+  terminal,
+  effectiveHelpStep,
+  copy = defaultStageCopy,
+}: Props & { effectiveHelpStep: 0 | 1 | 2 }) {
+  if (item.type !== 'SELECT_ONE' || effectiveHelpStep === 0 || terminal) return null;
+  if (effectiveHelpStep === 1) {
+    return (
+      <div className="feedback" data-surface="S-15" role="status" aria-live="polite">
+        <Notice title={copy.hintStep1Title} tone="neutral" live="none" hideIcon>
+          {optionCount === 3 ? copy.hintStep1ThreeOptionsBody : copy.hintStep1TwoOptionsBody}
+        </Notice>
+      </div>
+    );
+  }
   const answerLabel =
-    item.type === 'SELECT_ONE'
-      ? (item.choices.find((choice) => choice.id === item.correctChoiceId)?.label ?? '')
-      : '';
+    item.choices.find((choice) => choice.id === item.correctChoiceId)?.label ?? '';
   return (
-    <>
-      {hinted && item.type === 'SELECT_ONE' && (
-        <div className="feedback" data-surface="S-15" role="status" aria-live="polite">
-          <Notice title={copy.hintTitle} tone="neutral" live="none">
-            {copy.hintBody(answerLabel)}
-          </Notice>
-        </div>
-      )}
-    </>
+    <div className="feedback" data-surface="S-15" role="status" aria-live="polite">
+      <Notice title={copy.hintTitle} tone="neutral" live="none" hideIcon>
+        {copy.hintBody(answerLabel)}
+      </Notice>
+    </div>
+  );
+}
+function OrderStepOneGuidance({
+  item,
+  order,
+  demonstrated,
+  terminal,
+  effectiveHelpStep,
+  copy = defaultStageCopy,
+}: Props & { effectiveHelpStep: 0 | 1 | 2 }) {
+  if (item.type !== 'ORDER_STEPS' || effectiveHelpStep !== 1 || demonstrated || terminal)
+    return null;
+  const allPlaced = order.length >= 3;
+  return (
+    <div className="feedback" data-surface="S-15" role="status" aria-live="polite">
+      <Notice
+        title={allPlaced ? copy.orderStep1FullTitle : copy.orderStep1Title}
+        tone="neutral"
+        live="none"
+        hideIcon
+      >
+        {allPlaced ? copy.orderStep1FullBody : copy.orderStep1Body}
+      </Notice>
+    </div>
   );
 }
 function ExampleGuidance(props: Props) {
@@ -314,7 +480,7 @@ function ExampleGuidance(props: Props) {
     <>
       {demonstrated && item.type === 'ORDER_STEPS' && (
         <div className="feedback" data-surface="S-16" role="status" aria-live="polite">
-          <Notice title={copy.exampleTitle} tone="neutral" live="none">
+          <Notice title={copy.exampleTitle} tone="neutral" live="none" hideIcon>
             {item.correctOrder.map((id) => item.cards.find((c) => c.id === id)?.label).join(' → ')}
           </Notice>
           {!footerActions && <ExampleAction {...props} />}
@@ -367,50 +533,45 @@ function OrderActions({
   );
 }
 export function LearningSupports({
-  sound,
-  soundBusy = false,
   helpUsed,
+  helpStep,
   disabled,
   breakDisabled = disabled,
+  skipDisabled = disabled,
+  skipLabel,
   copy = defaultSupportsCopy,
-  onReplay,
-  onEnableAndReplay,
   onHelp,
   onBreak,
+  onSkip,
 }: {
-  sound: boolean;
-  soundBusy?: boolean;
-  helpUsed: boolean;
+  helpUsed?: boolean;
+  helpStep?: 0 | 1 | 2;
   disabled?: boolean;
   breakDisabled?: boolean;
+  skipDisabled?: boolean;
+  skipLabel?: string;
   copy?: SupportsCopy;
-  onReplay: () => void;
-  onEnableAndReplay?: () => void;
   onHelp: () => void;
   onBreak: () => void;
+  onSkip?: () => void;
 }) {
-  const canTurnOnSound = !sound && Boolean(onEnableAndReplay);
+  const resolvedStep = helpStep ?? (helpUsed ? 2 : 0);
+  const helpExhausted = resolvedStep >= 2;
+  let helpLabel = copy.help;
+  if (helpExhausted) helpLabel = copy.helpShown;
+  else if (resolvedStep === 1) helpLabel = copy.moreHelp;
   return (
-    <div className="learner-support">
+    <div className={`learner-support${onSkip ? ' learner-support--with-skip' : ''}`}>
       <Button
         learner
         layout="learner-support"
         variant="secondary"
-        onClick={canTurnOnSound ? onEnableAndReplay : onReplay}
-        disabled={canTurnOnSound ? disabled || soundBusy : !sound || disabled}
-      >
-        <Icon name={sound ? 'replay' : 'sound'} size={28} />
-        {sound ? copy.replay : copy.turnOnAndReplay}
-      </Button>
-      <Button
-        learner
-        layout="learner-support"
-        variant="secondary"
+        data-help-step={resolvedStep}
         onClick={onHelp}
-        disabled={helpUsed || disabled}
+        disabled={helpExhausted || disabled}
       >
         <Icon name="help" size={28} />
-        {helpUsed ? copy.helpShown : copy.help}
+        {helpLabel}
       </Button>
       <Button
         learner
@@ -422,6 +583,19 @@ export function LearningSupports({
         <Icon name="pause" size={28} />
         {copy.breakLabel}
       </Button>
+      {onSkip && (
+        <Button
+          learner
+          layout="learner-support"
+          variant="quiet"
+          className="learner-support-skip"
+          onClick={onSkip}
+          disabled={skipDisabled}
+        >
+          <Icon name="skip" size={24} />
+          {skipLabel ?? 'Skip this question'}
+        </Button>
+      )}
     </div>
   );
 }
