@@ -7,6 +7,9 @@
     <select id="findTeacherById" resultType="edu.usm.ppdk.infrastructure.dao.po.TeacherAccountPO">
         SELECT id::text AS id, username, display_name, password_hash, enabled FROM teacher WHERE id = CAST(#{id} AS uuid)
     </select>
+    <select id="lockTeacherForPairing" resultType="string">
+        SELECT id::text FROM teacher WHERE id = CAST(#{id} AS uuid) FOR NO KEY UPDATE
+    </select>
     <insert id="insertTeacher">
         INSERT INTO teacher (id, username, display_name, password_hash, enabled, created_at)
         VALUES (CAST(#{account.id} AS uuid), #{account.username}, #{account.displayName}, #{account.passwordHash}, #{account.enabled}, #{createdAt})
@@ -19,22 +22,35 @@
         VALUES (#{name}, #{secretHash}, #{updatedAt})
         ON CONFLICT (name) DO NOTHING
     </insert>
-    <sql id="sessionColumns">id::text AS id, credential_hash, mode, teacher_id::text AS teacher_id,
-        context_id::text AS context_id, csrf_secret, created_at, last_seen_at, expires_at, revoked_at</sql>
+    <sql id="sessionColumns">s.id::text AS id, s.credential_hash, s.mode, s.teacher_id::text AS teacher_id,
+        s.kiosk_device_id::text AS kiosk_device_id, s.csrf_secret, s.created_at, s.last_seen_at, s.expires_at, s.revoked_at</sql>
     <select id="findSession" resultType="edu.usm.ppdk.infrastructure.dao.po.BrowserSessionPO">
-        SELECT <include refid="sessionColumns"/> FROM browser_session WHERE credential_hash = #{hash}
+        SELECT <include refid="sessionColumns"/>
+          FROM browser_session s
+         WHERE s.credential_hash = #{hash}
+           AND (s.mode != 'KIOSK' OR EXISTS (
+                SELECT 1 FROM classroom_device d
+                 WHERE d.id = s.kiosk_device_id AND d.status = 'PAIRED'
+           ))
     </select>
     <select id="lockSession" resultType="edu.usm.ppdk.infrastructure.dao.po.BrowserSessionPO">
-        SELECT <include refid="sessionColumns"/> FROM browser_session WHERE credential_hash = #{hash} FOR UPDATE
+        SELECT <include refid="sessionColumns"/>
+          FROM browser_session s
+         WHERE s.credential_hash = #{hash}
+           AND (s.mode != 'KIOSK' OR EXISTS (
+                SELECT 1 FROM classroom_device d
+                 WHERE d.id = s.kiosk_device_id AND d.status = 'PAIRED'
+           ))
+           FOR UPDATE OF s
     </select>
     <insert id="insertSession">
-        INSERT INTO browser_session (id, credential_hash, mode, teacher_id, context_id, csrf_secret, created_at, last_seen_at, expires_at, revoked_at)
+        INSERT INTO browser_session (id, credential_hash, mode, teacher_id, kiosk_device_id, csrf_secret, created_at, last_seen_at, expires_at, revoked_at)
         VALUES (CAST(#{id} AS uuid), #{credentialHash}, #{mode}, CAST(#{teacherId,jdbcType=VARCHAR} AS uuid),
-                CAST(#{contextId,jdbcType=VARCHAR} AS uuid), #{csrfSecret}, #{createdAt}, #{lastSeenAt}, #{expiresAt}, #{revokedAt,jdbcType=TIMESTAMP})
+                CAST(#{kioskDeviceId,jdbcType=VARCHAR} AS uuid), #{csrfSecret}, #{createdAt}, #{lastSeenAt}, #{expiresAt}, #{revokedAt,jdbcType=TIMESTAMP})
     </insert>
     <update id="updateSession">
         UPDATE browser_session SET mode = #{mode}, teacher_id = CAST(#{teacherId,jdbcType=VARCHAR} AS uuid),
-            context_id = CAST(#{contextId,jdbcType=VARCHAR} AS uuid), csrf_secret = #{csrfSecret},
+            kiosk_device_id = CAST(#{kioskDeviceId,jdbcType=VARCHAR} AS uuid), csrf_secret = #{csrfSecret},
             last_seen_at = #{lastSeenAt}, expires_at = #{expiresAt}, revoked_at = #{revokedAt,jdbcType=TIMESTAMP}
         WHERE id = CAST(#{id} AS uuid)
     </update>
@@ -45,11 +61,11 @@
            AND revoked_at IS NULL
            AND last_seen_at &lt;= #{staleBefore}
     </update>
-    <update id="revokeActiveLearnerSessions">
+    <update id="revokeActiveKioskSessions">
         UPDATE browser_session
            SET revoked_at = #{revokedAt}
-         WHERE context_id = CAST(#{contextId} AS uuid)
-           AND mode = 'LEARNER'
+         WHERE kiosk_device_id = CAST(#{kioskDeviceId} AS uuid)
+           AND mode = 'KIOSK'
            AND revoked_at IS NULL
     </update>
     <delete id="deleteExpiredOrRevokedSessions">

@@ -114,12 +114,16 @@ class StudentCurriculumHttpTest {
         var planned=a.send("PUT","/students/"+studentId+"/plan",plan("object-recognition"),"\"0\"",true);
         assertEquals(200,planned.statusCode());
         String contextId=UUID.randomUUID().toString();
-        var prepared=a.send("POST","/learning-contexts",json.writeValueAsString(Map.of(
-                "contextId",contextId,"studentId",studentId,"planRevisionId",body(planned).get("revisionId"),
-                "expectedProfileVersion",1,"deviceId",UUID.randomUUID().toString())),null,true);
+        var tok=a.send("POST","/classroom/pairing-tokens","{\"suggestedLabel\":\"Unicode Tablet\"}",null,true);assertEquals(201,tok.statusCode());
+        var kiosk=new State();kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        var paired=kiosk.send("POST","/kiosk/pair",json.writeValueAsString(Map.of("code",body(tok).get("shortCode"),"deviceId",UUID.randomUUID().toString())),null,true);assertEquals(200,paired.statusCode());
+        String classroomDeviceId=(String)body(paired).get("classroomDeviceId");
+        var prepared=a.send("POST","/classroom/devices/"+classroomDeviceId+"/assign",json.writeValueAsString(Map.of(
+                "studentId",studentId,"contextId",contextId)),null,true);
         assertEquals(201,prepared.statusCode());
         var bundle=body(a.send("GET","/learning-contexts/"+contextId+"/bundle",null,null,false));
         assertEquals("Café",((Map<?,?>)bundle.get("student")).get("alias"));
+        assertEquals(204,a.send("DELETE","/classroom/devices/"+classroomDeviceId,null,null,true).statusCode());
     }
 
     @Test void paginatedListIsOwnerScopedAndEmptyPageRetainsTotal() throws Exception {
@@ -167,9 +171,12 @@ class StudentCurriculumHttpTest {
         var clearedRes=a.send("PUT",path,"{\"entries\":[]}","\"2\"",true);assertEquals(200,clearedRes.statusCode());assertEquals("\"3\"",clearedRes.headers().firstValue("ETag").orElseThrow());
         var cleared=body(clearedRes);assertEquals(3,cleared.get("version"));assertEquals(planId,cleared.get("planId"));assertEquals(List.of(),cleared.get("entries"));
         var readBack=body(a.send("GET",path,null,null,false));assertEquals(3,readBack.get("version"));assertEquals(List.of(),readBack.get("entries"));
-        code(409,"CONTEXT_STALE",a.send("POST","/learning-contexts",json.writeValueAsString(Map.of(
-                "contextId",UUID.randomUUID().toString(),"studentId",id,"planRevisionId",cleared.get("revisionId"),
-                "expectedProfileVersion",1,"deviceId",UUID.randomUUID().toString())),null,true));
+        var tokenResp=a.send("POST","/classroom/pairing-tokens","{\"suggestedLabel\":\"Plan Clear Tablet\"}",null,true);assertEquals(201,tokenResp.statusCode());
+        var kiosk=new State();kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        var pairResp=kiosk.send("POST","/kiosk/pair",json.writeValueAsString(Map.of("code",body(tokenResp).get("shortCode"),"deviceId",UUID.randomUUID().toString())),null,true);assertEquals(200,pairResp.statusCode());
+        String classroomDeviceId=(String)body(pairResp).get("classroomDeviceId");
+        code(409,"EMPTY_LEARNING_PLAN",a.send("POST","/classroom/devices/"+classroomDeviceId+"/assign",json.writeValueAsString(Map.of(
+                "studentId",id,"contextId",UUID.randomUUID().toString())),null,true));
         assertEquals(3,scalar("SELECT count(*) FROM plan_revision WHERE plan_id='"+planId+"'::uuid"));
         assertEquals(1,scalar("SELECT revision_number FROM plan_revision WHERE id='"+revision+"'::uuid"));
         assertEquals(1,body(a.send("GET","/students/"+id,null,null,false)).get("version"));

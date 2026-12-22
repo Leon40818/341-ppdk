@@ -2,9 +2,10 @@ package edu.usm.ppdk.domain.identity;
 
 import edu.usm.ppdk.domain.identity.model.aggregate.BrowserSessionAggregate;
 import edu.usm.ppdk.domain.identity.model.entity.TeacherAccountEntity;
+import edu.usm.ppdk.domain.identity.model.valobj.DisplayNameVO;
 import edu.usm.ppdk.domain.identity.model.valobj.SessionModeVO;
 import edu.usm.ppdk.domain.identity.model.valobj.UsernameVO;
-import edu.usm.ppdk.types.common.ContextId;
+import edu.usm.ppdk.types.common.ClassroomDeviceId;
 import edu.usm.ppdk.types.common.TeacherId;
 import edu.usm.ppdk.types.exception.BusinessException;
 import org.junit.jupiter.api.Test;
@@ -19,8 +20,7 @@ class BrowserSessionTest {
     private final Instant start = Instant.parse("2026-10-15T00:00:00Z");
     private final UUID sessionId = UUID.fromString("16ceb324-d98d-5cf5-8730-a4bf50c1db81");
     private final TeacherId teacherId = new TeacherId(UUID.fromString("eceefd47-6cdf-5c63-b615-9380a7ac8207"));
-    private final ContextId contextId = new ContextId(UUID.fromString("b6982d87-3191-5d32-94b9-6c8733e1955e"));
-    // 仅满足格式的单元夹具，不是实际 Cookie、密钥或密码。
+    private final ClassroomDeviceId kioskDeviceId = new ClassroomDeviceId(UUID.fromString("b6982d87-3191-5d32-94b9-6c8733e1955e"));
     private final String hash = "a".repeat(64);
     private final String csrf = "b".repeat(43);
 
@@ -35,7 +35,7 @@ class BrowserSessionTest {
         assertFalse(anonymous.currentAt(start.plusSeconds(1800)));
         assertEquals(start.plusSeconds(1800), anonymous.touch(start.plusSeconds(100)).expiresAt());
         assertNull(anonymous.teacherId());
-        assertNull(anonymous.contextId());
+        assertNull(anonymous.kioskDeviceId());
     }
 
     @Test
@@ -52,36 +52,42 @@ class BrowserSessionTest {
     }
 
     @Test
-    void downgradeKeepsCredentialClearsTeacherAndReplayNeverExtendsExpiryOrRotatesCsrf() {
-        Instant activation = start.plusSeconds(300);
-        var learner = teacher().downgrade(contextId, "c".repeat(43), activation);
-        assertEquals(SessionModeVO.LEARNER, learner.mode());
-        assertEquals(sessionId, learner.id());
-        assertEquals(hash, learner.credentialHash());
-        assertNull(learner.teacherId());
-        assertEquals(contextId, learner.contextId());
-        assertEquals(activation.plus(Duration.ofHours(8)), learner.expiresAt());
-        assertSame(learner, learner.downgrade(contextId, "d".repeat(43), activation.plusSeconds(3600)));
-        assertFalse(learner.currentAt(learner.expiresAt()));
-        assertEquals("ROLE_FORBIDDEN", assertThrows(BusinessException.class,
-                () -> learner.downgrade(new ContextId(sessionId), csrf, activation.plusSeconds(1))).code());
+    void kioskHasFullTwelveHourSchoolDayLifetimeWithoutThirtyMinuteIdleCutoff() {
+        var kiosk = BrowserSessionAggregate.kiosk(sessionId, hash, kioskDeviceId, csrf, start);
+        assertEquals(SessionModeVO.KIOSK, kiosk.mode());
+        assertNull(kiosk.teacherId());
+        assertEquals(kioskDeviceId, kiosk.kioskDeviceId());
+        assertEquals(start.plus(Duration.ofHours(12)), kiosk.expiresAt());
+        assertEquals(start.plus(Duration.ofHours(12)), kiosk.effectiveExpiry());
+        // Still valid after 4 hours of standby without any touch
+        assertTrue(kiosk.currentAt(start.plus(Duration.ofHours(4))));
+        assertTrue(kiosk.currentAt(start.plus(Duration.ofHours(12)).minusMillis(1)));
+        assertFalse(kiosk.currentAt(start.plus(Duration.ofHours(12))));
     }
 
     @Test
-    void expiredAndRevokedSessionsCannotRecoverByTouchOrDowngrade() {
+    void expiredAndRevokedSessionsCannotRecoverByTouch() {
         var revoked = teacher().revoke(start.plusSeconds(10));
         assertFalse(revoked.currentAt(start.plusSeconds(11)));
         assertEquals("AUTH_REQUIRED", assertThrows(BusinessException.class,
                 () -> revoked.principal(start.plusSeconds(11))).code());
         assertThrows(BusinessException.class, () -> revoked.touch(start.plusSeconds(11)));
-        assertThrows(BusinessException.class, () -> teacher().downgrade(contextId, csrf, start.plusSeconds(1800)));
         assertSame(revoked, revoked.revoke(start.plusSeconds(20)));
     }
 
     @Test
-    void invalidModeBindingsAreRejectedAndLogsOmitSecretMaterial() {
+    void invalidThreeModeBindingsAreRejectedAndLogsOmitSecretMaterial() {
         assertThrows(IllegalArgumentException.class,
                 () -> new BrowserSessionAggregate(sessionId, hash, SessionModeVO.ANONYMOUS, teacherId, null,
+                        csrf, start, start, start.plusSeconds(100), null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new BrowserSessionAggregate(sessionId, hash, SessionModeVO.KIOSK, teacherId, kioskDeviceId,
+                        csrf, start, start, start.plusSeconds(100), null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new BrowserSessionAggregate(sessionId, hash, SessionModeVO.KIOSK, null, null,
+                        csrf, start, start, start.plusSeconds(100), null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new BrowserSessionAggregate(sessionId, hash, SessionModeVO.TEACHER, teacherId, kioskDeviceId,
                         csrf, start, start, start.plusSeconds(100), null));
         assertFalse(teacher().toString().contains(hash));
         assertFalse(teacher().toString().contains(csrf));
@@ -95,10 +101,10 @@ class BrowserSessionTest {
 
     @Test
     void displayNameNormalizesUnicodeAndRejectsInvalidText() {
-        assertEquals("Café Teacher", new edu.usm.ppdk.domain.identity.model.valobj.DisplayNameVO("  Cafe\u0301 Teacher  ").value());
+        assertEquals("Café Teacher", new DisplayNameVO("  Cafe\u0301 Teacher  ").value());
         for (String bad : new String[]{" ", "\u3000", "a\u0000b", "\ud800", "a".repeat(101)}) {
             assertEquals("VALIDATION_FAILED", assertThrows(BusinessException.class,
-                    () -> new edu.usm.ppdk.domain.identity.model.valobj.DisplayNameVO(bad)).code());
+                    () -> new DisplayNameVO(bad)).code());
         }
     }
 

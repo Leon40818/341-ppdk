@@ -1,9 +1,14 @@
 package edu.usm.ppdk.cases.identity.impl;
 
 import edu.usm.ppdk.api.dto.*;
+import edu.usm.ppdk.cases.common.AfterCommitEvents;
 import edu.usm.ppdk.cases.common.CaseTransactions;
 import edu.usm.ppdk.cases.identity.IIdentityCase;
 import edu.usm.ppdk.cases.identity.IIdentitySeedCase;
+import edu.usm.ppdk.domain.classroom.adapter.port.IClassroomRealtimePort;
+import edu.usm.ppdk.domain.classroom.model.valobj.ClassroomDeviceStatusVO;
+import edu.usm.ppdk.domain.classroom.model.valobj.ClassroomRealtimeMessageVO;
+import edu.usm.ppdk.domain.classroom.service.IClassroomService;
 import edu.usm.ppdk.domain.identity.adapter.port.ICredentialPort;
 import edu.usm.ppdk.domain.identity.model.aggregate.BrowserSessionAggregate;
 import edu.usm.ppdk.domain.identity.model.entity.TeacherAccountEntity;
@@ -28,7 +33,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 
-/** 复用 CaseTransactions 与领域服务（ISessionService / ITeacherSeedService），不直接持有仓储实现（BE-15）。 */
 @Service
 @Profile("db")
 public class IdentityCaseImpl implements IIdentityCase, IIdentitySeedCase {
@@ -38,12 +42,15 @@ public class IdentityCaseImpl implements IIdentityCase, IIdentitySeedCase {
     private final IAuthenticationService authentication;
     private final ITeacherRegistrationService registration;
     private final ITeacherSeedService teacherSeeds;
+    private final IClassroomService classroom;
+    private final IClassroomRealtimePort realtime;
     private final LoginAttemptLimiter limiter;
     private final Clock clock;
 
     public IdentityCaseImpl(CaseTransactions transactions, ICredentialPort credentials,
                             ISessionService policy, IAuthenticationService authentication,
                             ITeacherRegistrationService registration, ITeacherSeedService teacherSeeds,
+                            IClassroomService classroom, IClassroomRealtimePort realtime,
                             LoginAttemptLimiter limiter, Clock clock) {
         this.transactions = transactions;
         this.credentials = credentials;
@@ -51,6 +58,8 @@ public class IdentityCaseImpl implements IIdentityCase, IIdentitySeedCase {
         this.authentication = authentication;
         this.registration = registration;
         this.teacherSeeds = teacherSeeds;
+        this.classroom = classroom;
+        this.realtime = realtime;
         this.limiter = limiter;
         this.clock = clock;
     }
@@ -58,7 +67,7 @@ public class IdentityCaseImpl implements IIdentityCase, IIdentitySeedCase {
     public SessionSecurityDTO inspect(String credential) {
         return policy.current(credentials.hash(credential), false)
                 .map(s -> new SessionSecurityDTO(lightView(s), s.csrfSecret()))
-                .orElse(new SessionSecurityDTO(anonymousView(), null));
+                .orElse(new SessionSecurityDTO(SessionResponseDTO.anonymous(), null));
     }
 
     public IdentityResultDTO readCsrf(String credential) {
@@ -78,39 +87,48 @@ public class IdentityCaseImpl implements IIdentityCase, IIdentitySeedCase {
                 return new IdentityResultDTO(lightView(session), session.csrfSecret(), null, false);
             }
             var created = policy.createAnonymous();
-            return new IdentityResultDTO(anonymousView(), created.session().csrfSecret(), created.credential(), false);
+            return new IdentityResultDTO(SessionResponseDTO.anonymous(), created.session().csrfSecret(), created.credential(), false);
         });
     }
 
     public IdentityResultDTO readSession(String credential) {
         var existing = policy.current(credentials.hash(credential), false);
-        if (existing.isEmpty()) return new IdentityResultDTO(anonymousView(), null, null, credential != null);
-        return new IdentityResultDTO(enrichedView(existing.get()), null, null, false);
+        if (existing.isEmpty()) {
+            return new IdentityResultDTO(SessionResponseDTO.anonymous(), null, null, credential != null);
+        }
+        var view = enrichedView(existing.get());
+        if ("ANONYMOUS".equals(view.mode()) && existing.get().mode() != SessionModeVO.ANONYMOUS) {
+            return new IdentityResultDTO(SessionResponseDTO.anonymous(), null, null, true);
+        }
+        return new IdentityResultDTO(view, null, null, false);
     }
 
     public IdentityResultDTO login(CallerSecurityDTO caller, LoginRequestDTO request, String sourceIp) {
-        // 认证与 BCrypt(cost=12) 在数据库写事务与 FOR UPDATE 行锁之外执行，避免高并发登录耗尽连接池。
         var pre = policy.requireUnlocked(credentials.hash(caller.credential()), caller.csrfToken(), Set.of(), true, true);
-        if (pre.mode() == SessionModeVO.LEARNER) {
-            throw new BusinessException("ROLE_FORBIDDEN", "Use the known context teacher-session operation");
+        if (pre.mode() == SessionModeVO.KIOSK) {
+            throw new BusinessException("ROLE_FORBIDDEN", "Kiosk sessions cannot sign in as teacher; use /kiosk/unpair-self");
         }
         var username = new UsernameVO(request.username());
         var teacherId = limiter.authenticate(username.value() + '\u0000' + sourceIp, now(),
                 () -> authentication.authenticate(username, request.password()));
         return transactions.execute(() -> {
             var old = policy.require(credentials.hash(caller.credential()), caller.csrfToken(), Set.of(), true, true);
-            if (old.mode() == SessionModeVO.LEARNER) {
-                throw new BusinessException("ROLE_FORBIDDEN", "Use the known context teacher-session operation");
+            if (old.mode() == SessionModeVO.KIOSK) {
+                throw new BusinessException("ROLE_FORBIDDEN", "Kiosk sessions cannot sign in as teacher; use /kiosk/unpair-self");
             }
-            var rotated = policy.rotate(old, teacherId, null);
+            var rotated = policy.rotateToTeacher(old, teacherId);
+            if (old.mode() == SessionModeVO.TEACHER) {
+                Instant stamp = now();
+                AfterCommitEvents.runAfterCommit(() -> realtime.publish(ClassroomRealtimeMessageVO.evictSession(old.id(), stamp)));
+            }
             return new IdentityResultDTO(enrichedView(rotated.session()), null, rotated.credential(), false);
         });
     }
 
     public void requireRegisterAllowed(CallerSecurityDTO caller) {
         var pre = policy.requireUnlocked(credentials.hash(caller.credential()), caller.csrfToken(), Set.of(), true, true);
-        if (pre.mode() == SessionModeVO.LEARNER) {
-            throw new BusinessException("ROLE_FORBIDDEN", "Use the known context teacher-session operation");
+        if (pre.mode() == SessionModeVO.KIOSK) {
+            throw new BusinessException("ROLE_FORBIDDEN", "Kiosk sessions cannot register teacher accounts; use /kiosk/unpair-self");
         }
     }
 
@@ -126,11 +144,15 @@ public class IdentityCaseImpl implements IIdentityCase, IIdentitySeedCase {
         try {
             return transactions.execute(() -> {
                 var old = policy.require(credentials.hash(caller.credential()), caller.csrfToken(), Set.of(), true, true);
-                if (old.mode() == SessionModeVO.LEARNER) {
-                    throw new BusinessException("ROLE_FORBIDDEN", "Use the known context teacher-session operation");
+                if (old.mode() == SessionModeVO.KIOSK) {
+                    throw new BusinessException("ROLE_FORBIDDEN", "Kiosk sessions cannot register teacher accounts; use /kiosk/unpair-self");
                 }
                 var created = registration.createAccount(username, displayName, passwordHash);
-                var rotated = policy.rotate(old, created.id(), null);
+                var rotated = policy.rotateToTeacher(old, created.id());
+                if (old.mode() == SessionModeVO.TEACHER) {
+                    Instant stamp = now();
+                    AfterCommitEvents.runAfterCommit(() -> realtime.publish(ClassroomRealtimeMessageVO.evictSession(old.id(), stamp)));
+                }
                 return new IdentityResultDTO(teacherView(rotated.session(), created), null, rotated.credential(), false);
             });
         } catch (StorageFailure failure) {
@@ -145,8 +167,10 @@ public class IdentityCaseImpl implements IIdentityCase, IIdentitySeedCase {
     public void logout(CallerSecurityDTO caller) {
         transactions.execute(() -> {
             var current = policy.require(credentials.hash(caller.credential()), caller.csrfToken(),
-                    Set.of(SessionModeVO.TEACHER, SessionModeVO.LEARNER), true, false);
+                    Set.of(SessionModeVO.TEACHER), true, false);
             policy.revoke(current);
+            Instant stamp = now();
+            AfterCommitEvents.runAfterCommit(() -> realtime.publish(ClassroomRealtimeMessageVO.evictSession(current.id(), stamp)));
             return null;
         });
     }
@@ -169,23 +193,36 @@ public class IdentityCaseImpl implements IIdentityCase, IIdentitySeedCase {
     }
 
     private Instant now() { return clock.instant().truncatedTo(ChronoUnit.MILLIS); }
-    private SessionResponseDTO anonymousView() { return new SessionResponseDTO("ANONYMOUS", null, null, null); }
+
     private SessionResponseDTO lightView(BrowserSessionAggregate s) {
-        if (s.mode() == SessionModeVO.ANONYMOUS) return anonymousView();
-        return new SessionResponseDTO(s.mode().name(), s.teacherId() == null ? null : s.teacherId().value(),
-                s.contextId() == null ? null : s.contextId().value(), s.effectiveExpiry());
+        return switch (s.mode()) {
+            case ANONYMOUS -> SessionResponseDTO.anonymous();
+            case TEACHER -> SessionResponseDTO.teacherLight(s.teacherId().value(), s.effectiveExpiry());
+            case KIOSK -> SessionResponseDTO.kioskLight(s.kioskDeviceId().value(), s.effectiveExpiry());
+        };
     }
+
     private SessionResponseDTO enrichedView(BrowserSessionAggregate s) {
-        if (s.mode() == SessionModeVO.ANONYMOUS) return anonymousView();
+        if (s.mode() == SessionModeVO.ANONYMOUS) return SessionResponseDTO.anonymous();
         if (s.mode() == SessionModeVO.TEACHER) {
             var account = authentication.findTeacher(s.teacherId())
                     .orElseThrow(() -> new IllegalStateException("Session teacher account was not found"));
             return teacherView(s, account);
         }
-        return lightView(s);
+        return classroom.findDevice(s.kioskDeviceId(), false)
+                .filter(d -> d.status() == ClassroomDeviceStatusVO.PAIRED)
+                .map(d -> SessionResponseDTO.kiosk(
+                        d.ownerTeacherId().value(),
+                        d.id().value(),
+                        d.deviceId(),
+                        d.label().value(),
+                        d.currentContextId() == null ? null : d.currentContextId().value(),
+                        s.effectiveExpiry()))
+                .orElseGet(SessionResponseDTO::anonymous);
     }
+
     private SessionResponseDTO teacherView(BrowserSessionAggregate s, TeacherAccountEntity account) {
-        return new SessionResponseDTO(s.mode().name(), account.id().value(),
-                account.username().value(), account.effectiveDisplayName(), null, s.effectiveExpiry());
+        return SessionResponseDTO.teacher(account.id().value(),
+                account.username().value(), account.effectiveDisplayName(), s.effectiveExpiry());
     }
 }

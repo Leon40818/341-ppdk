@@ -58,6 +58,20 @@ public final class CurriculumServiceImpl implements ICurriculumService {
                 current.entries().stream().map(key -> activities.findByKeyAndLocale(key, language)
                         .orElseGet(() -> readActivity(key))).toList());
     }
+
+    public ExecutablePlanVO requireExecutablePlanForDispatch(OwnedStudentSnapshotVO student) {
+        if (student.archived()) {
+            throw new BusinessException("STUDENT_ARCHIVED", "Archived students cannot be dispatched to a classroom tablet");
+        }
+        var current = readCurrentPlan(student.id());
+        if (current.entries().isEmpty() || current.revisionId() == null) {
+            throw new BusinessException("EMPTY_LEARNING_PLAN", "Student learning plan has no activities to dispatch");
+        }
+        String language = student.settings().language();
+        return new ExecutablePlanVO(current.planId(), current.revisionId(),
+                current.entries().stream().map(key -> activities.findByKeyAndLocale(key, language)
+                        .orElseGet(() -> readActivity(key))).toList());
+    }
     public PlanViewVO replacePlan(OwnedStudentSnapshotVO student, long expectedVersion, List<ActivityKeyVO> entries) {
         if (student.archived()) throw new BusinessException("STUDENT_ARCHIVED", "Archived students cannot receive a new plan");
         var before = plans.findByStudent(student.id(), true);

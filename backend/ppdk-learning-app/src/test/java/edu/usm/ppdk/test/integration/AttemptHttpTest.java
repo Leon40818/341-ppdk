@@ -114,8 +114,14 @@ class AttemptHttpTest {
         wrong=cloneMap(p);wrong.put("activityId","quantity-one-five");code(422,"EVIDENCE_CONTEXT_MISMATCH",f.learner.send("PUT",path,json.writeValueAsString(wrong),null,true));rows(p,0,0,0);
         execute("UPDATE student_profile SET alias='Edited current profile',option_count=2,reward_kind='LEAF',archived_at=CURRENT_TIMESTAMP(3),version=version+1,updated_at=CURRENT_TIMESTAMP(3) WHERE id='"+f.student+"'::uuid");
         var first=f.learner.send("PUT",path,json.writeValueAsString(p),null,true);assertEquals(201,first.statusCode());assertEquals("STAR",body(first).get("rewardKind"));rows(p,1,5,1);
-        var owner=login(usernameA);assertEquals(200,owner.send("POST","/learning-contexts/"+f.context+"/close",null,null,true).statusCode());
+        var owner=login(usernameA);
+        // Force-releasing closes context while BR-41 preserves paired Kiosk upload capability; unpairing revokes Kiosk immediately!
+        assertEquals(200,owner.send("POST","/classroom/devices/"+f.classroomDevice+"/release","{\"force\":true}",null,true).statusCode());
+        assertEquals(200,f.learner.send("PUT",path,json.writeValueAsString(p),null,true).statusCode());
+        assertEquals(204,owner.send("DELETE","/classroom/devices/"+f.classroomDevice,null,null,true).statusCode());
+        String revokedCookie=f.learner.cookie;
         assertEquals("ANONYMOUS",body(f.learner.send("GET","/auth/session",null,null,false)).get("mode"));
+        f.learner.cookie=revokedCookie;
         code(401,"AUTH_REQUIRED",f.learner.send("PUT",path,json.writeValueAsString(p),null,true));
         assertEquals(200,owner.send("PUT",path,json.writeValueAsString(p),null,true).statusCode());
         var pending=cloneMap(p);pending.put("attemptId",UUID.randomUUID().toString());var later=owner.send("PUT","/attempts/"+pending.get("attemptId"),json.writeValueAsString(pending),null,true);assertEquals(201,later.statusCode());assertEquals("STAR",body(later).get("rewardKind"));rows(pending,1,5,1);
@@ -181,13 +187,30 @@ class AttemptHttpTest {
         }finally{executor.shutdownNow();execute("DROP FUNCTION "+name+"()");}
     }
     private Fixture prepared(String username) throws Exception {
-        var state=login(username);String student=create(state,"Attempt Demo");var plan=body(state.send("PUT","/students/"+student+"/plan",plan("object-recognition"),"\"0\"",true));
-        String context=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();var response=state.send("POST","/learning-contexts",json.writeValueAsString(Map.of("contextId",context,"studentId",student,"planRevisionId",plan.get("revisionId"),"expectedProfileVersion",1,"deviceId",device)),null,true);assertEquals(201,response.statusCode());
-        var bundleResponse=state.send("GET","/learning-contexts/"+context+"/bundle",null,null,false);assertEquals(200,bundleResponse.statusCode());return new Fixture(state,student,context,device,(String)body(response).get("bundleDigest"),body(bundleResponse));
+        var owner=login(username);ensureDeviceHeadroom(owner);
+        String student=create(owner,"Attempt Demo");body(owner.send("PUT","/students/"+student+"/plan",plan("object-recognition"),"\"0\"",true));
+        String context=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();
+        var tokenResp=owner.send("POST","/classroom/pairing-tokens","{\"suggestedLabel\":\"Attempt Tablet\"}",null,true);assertEquals(201,tokenResp.statusCode());
+        var kiosk=new State();kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        var pairResp=kiosk.send("POST","/kiosk/pair",json.writeValueAsString(Map.of("code",body(tokenResp).get("shortCode"),"deviceId",device)),null,true);assertEquals(200,pairResp.statusCode());
+        kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        String classroomDevice=(String)body(pairResp).get("classroomDeviceId");
+        var assigned=owner.send("POST","/classroom/devices/"+classroomDevice+"/assign",json.writeValueAsString(Map.of("studentId",student,"contextId",context)),null,true);assertEquals(201,assigned.statusCode());
+        String digest=(String)((Map<?,?>)body(assigned).get("context")).get("bundleDigest");
+        var bundleResponse=owner.send("GET","/learning-contexts/"+context+"/bundle",null,null,false);assertEquals(200,bundleResponse.statusCode());
+        return new Fixture(kiosk,student,context,device,classroomDevice,digest,body(bundleResponse));
+    }
+    private void ensureDeviceHeadroom(State owner) throws Exception {
+        var items=(List<?>)body(owner.send("GET","/classroom/devices",null,null,false)).get("devices");
+        while(items.size()>=8){
+            String oldest=(String)((Map<?,?>)items.getFirst()).get("classroomDeviceId");
+            assertEquals(204,owner.send("DELETE","/classroom/devices/"+oldest,null,null,true).statusCode());
+            items=(List<?>)body(owner.send("GET","/classroom/devices",null,null,false)).get("devices");
+        }
     }
     private Fixture activated(String username) throws Exception {var f=prepared(username);activate(f);return f;}
-    private void activate(Fixture f) throws Exception {assertEquals(200,f.learner.send("POST","/learning-contexts/"+f.context+"/activate",json.writeValueAsString(Map.of("bundleDigest",f.digest)),null,true).statusCode());f.learner.csrf=(String)body(f.learner.send("GET","/auth/csrf",null,null,false)).get("token");}
-    private record Fixture(State learner,String student,String context,String device,String digest,Map<?,?> bundle) { }
+    private void activate(Fixture f) throws Exception {assertEquals(200,f.learner.send("POST","/kiosk/contexts/"+f.context+"/activate",json.writeValueAsString(Map.of("bundleDigest",f.digest)),null,true).statusCode());}
+    private record Fixture(State learner,String student,String context,String device,String classroomDevice,String digest,Map<?,?> bundle) { }
     private List<Map<?,?>> fixtureCases(String file) throws Exception {try(var input=getClass().getClassLoader().getResourceAsStream("evidence-fixtures/"+file)){assertNotNull(input);return ((List<?>)json.readValue(input,Map.class).get("cases")).stream().<Map<?,?>>map(v->(Map<?,?>)v).toList();}}
     private Map<String,Object> payload(Map<?,?> sample,Fixture f,UUID attempt) {var result=cloneMap((Map<?,?>)sample.get("request"));result.put("attemptId",attempt.toString());result.put("contextId",f.context);result.put("deviceId",f.device);return result;}
     private Map<String,Object> cloneMap(Map<?,?> source) {return json.readValue(json.writeValueAsString(source),Map.class);}

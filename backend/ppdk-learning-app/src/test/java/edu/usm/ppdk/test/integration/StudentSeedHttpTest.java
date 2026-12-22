@@ -135,20 +135,25 @@ class StudentSeedHttpTest {
         var batch=batch();seeds.seedStudents(batch,false);String student=batch.getFirst().id().toString();var a=login(usernameA);
         var saved=a.send("PUT","/students/"+student+"/plan","{\"entries\":[{\"activityId\":\"object-recognition\",\"activityVersion\":1}]}","\"0\"",true);assertEquals(200,saved.statusCode());
         String context=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();
-        var prepared=a.send("POST","/learning-contexts",json.writeValueAsString(Map.of("contextId",context,"studentId",student,"planRevisionId",body(saved).get("revisionId"),"expectedProfileVersion",1,"deviceId",device)),null,true);assertEquals(201,prepared.statusCode());
-        String digest=(String)body(prepared).get("bundleDigest");var bundle=a.send("GET","/learning-contexts/"+context+"/bundle",null,null,false);assertEquals(200,bundle.statusCode());String frozen=bundle.body();
-        assertEquals(200,a.send("POST","/learning-contexts/"+context+"/activate",json.writeValueAsString(Map.of("bundleDigest",digest)),null,true).statusCode());a.csrf=(String)body(a.send("GET","/auth/csrf",null,null,false)).get("token");
+        var tokenResp=a.send("POST","/classroom/pairing-tokens","{\"suggestedLabel\":\"Seed Tablet\"}",null,true);assertEquals(201,tokenResp.statusCode());
+        var kiosk=new State();kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        var pairResp=kiosk.send("POST","/kiosk/pair",json.writeValueAsString(Map.of("code",body(tokenResp).get("shortCode"),"deviceId",device)),null,true);assertEquals(200,pairResp.statusCode());
+        kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        String classroomDeviceId=(String)body(pairResp).get("classroomDeviceId");
+        var assigned=a.send("POST","/classroom/devices/"+classroomDeviceId+"/assign",json.writeValueAsString(Map.of("studentId",student,"contextId",context)),null,true);assertEquals(201,assigned.statusCode());
+        String digest=(String)((Map<?,?>)body(assigned).get("context")).get("bundleDigest");var bundle=a.send("GET","/learning-contexts/"+context+"/bundle",null,null,false);assertEquals(200,bundle.statusCode());String frozen=bundle.body();
+        assertEquals(200,kiosk.send("POST","/kiosk/contexts/"+context+"/activate",json.writeValueAsString(Map.of("bundleDigest",digest)),null,true).statusCode());
         Map<String,Object> attempt;
         try(var input=getClass().getClassLoader().getResourceAsStream("evidence-fixtures/golden-attempts.json")){
             var gold=(Map<?,?>)((List<?>)json.readValue(input,Map.class).get("cases")).get(1);attempt=json.readValue(json.writeValueAsString(gold.get("request")),Map.class);
         }
         String id=UUID.randomUUID().toString();attempt.put("attemptId",id);attempt.put("contextId",context);attempt.put("deviceId",device);
-        assertEquals(201,a.send("PUT","/attempts/"+id,json.writeValueAsString(attempt),null,true).statusCode());
+        assertEquals(201,kiosk.send("PUT","/attempts/"+id,json.writeValueAsString(attempt),null,true).statusCode());
         var teacher=login(usernameA);var detail=teacher.send("GET","/attempts/"+id,null,null,false);assertEquals(200,detail.statusCode());
         String history=history(student),profiles=fingerprint(batch),versions=text("SELECT md5(jsonb_agg(to_jsonb(a) ORDER BY activity_id,version)::text) FROM activity_version a");
         assertEquals(20,seeds.seedStudents(batch,false));assertEquals(6,content.seedContent(definitions,false));
         assertEquals(profiles,fingerprint(batch));assertEquals(history,history(student));assertEquals(versions,text("SELECT md5(jsonb_agg(to_jsonb(a) ORDER BY activity_id,version)::text) FROM activity_version a"));
-        assertEquals(detail.body(),teacher.send("GET","/attempts/"+id,null,null,false).body());assertEquals(frozen,a.send("GET","/learning-contexts/"+context+"/bundle",null,null,false).body());
+        assertEquals(detail.body(),teacher.send("GET","/attempts/"+id,null,null,false).body());assertEquals(frozen,kiosk.send("GET","/learning-contexts/"+context+"/bundle",null,null,false).body());
         assertEquals(1,Integer.parseInt(text("SELECT count(*) FROM reward_grant WHERE attempt_id='"+id+"'::uuid")));
     }
 

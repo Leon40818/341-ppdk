@@ -5,7 +5,14 @@ spring:
     default: dev
   flyway:
     enabled: false
+  mvc:
+    async:
+      request-timeout: -1
   task:
+    scheduling:
+      thread-name-prefix: "ppdk-learning-sched-"
+      pool:
+        size: 4
     execution:
       thread-name-prefix: "ppdk-learning-task-"
       pool:
@@ -43,10 +50,27 @@ ppdk:
       max-requests: 10
       window-seconds: 300
       max-keys: 10000
+    kiosk-pair-failure:
+      max-requests: 10
+      window-seconds: 300
+      max-keys: 10000
+    kiosk-pair-burst:
+      max-requests: 60
+      window-seconds: 300
+      max-keys: 10000
+    kiosk-live-state:
+      max-requests: 60
+      window-seconds: 60
+      max-keys: 10000
+  classroom:
+    max-paired-devices: ${PPDK_MAX_PAIRED_DEVICES:10}
+    sse-keepalive-ms: 15000
+    sse-timeout-ms: 0
   session-cleanup:
     enabled: true
     batch-size: 1000
     retention-hours: 24
+    help-retention-days: 7
     fixed-delay-ms: 900000
 spring.lifecycle.timeout-per-shutdown-phase: 30s
 management:

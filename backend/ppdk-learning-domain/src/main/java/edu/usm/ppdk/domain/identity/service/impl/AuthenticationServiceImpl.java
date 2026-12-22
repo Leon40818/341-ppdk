@@ -30,4 +30,8 @@ public final class AuthenticationServiceImpl implements IAuthenticationService {
     public Optional<TeacherAccountEntity> findTeacher(TeacherId id) {
         return teachers.findById(id);
     }
+
+    public void lockTeacherForPairing(TeacherId id) {
+        teachers.lockForPairing(id);
+    }
 }

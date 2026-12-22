@@ -1,5 +1,5 @@
 package edu.usm.ppdk.domain.identity.model.valobj;
 
 public enum SessionModeVO {
-    ANONYMOUS, TEACHER, LEARNER
+    ANONYMOUS, TEACHER, KIOSK
 }

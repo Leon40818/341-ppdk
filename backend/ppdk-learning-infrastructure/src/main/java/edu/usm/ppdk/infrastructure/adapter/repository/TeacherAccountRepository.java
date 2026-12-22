@@ -28,6 +28,10 @@ public final class TeacherAccountRepository implements ITeacherAccountRepository
                 .map(this::domain);
     }
 
+    public void lockForPairing(TeacherId id) {
+        RepositoryCalls.run(() -> dao.lockTeacherForPairing(id.value().toString()));
+    }
+
     public void insertSeed(TeacherAccountEntity account, Instant createdAt) {
         RepositoryCalls.run(() -> dao.insertTeacher(po(account), createdAt));
     }

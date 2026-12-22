@@ -24,12 +24,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class SchemaMigrationPathsTest {
     @Autowired DataSource current;
     final JsonMapper json=JsonMapper.builder().build();final List<Map<String,Object>> paths=new ArrayList<>();
-    final Set<String> business=Set.of("teacher","system_secret","student_profile","browser_session","activity_version","activity_localization","learning_plan","plan_revision","plan_entry","learning_context","attempt","item_result","reward_grant");
+    final Set<String> business=Set.of("teacher","system_secret","student_profile","browser_session","activity_version","activity_localization","learning_plan","plan_revision","plan_entry","learning_context","attempt","item_result","reward_grant","classroom_device","device_pairing_token","device_live_state","device_help_request");
     @AfterAll void retain() throws Exception {Files.writeString(Path.of("target/b16-migration-results.json"),json.writeValueAsString(Map.of("paths",paths,"limits",List.of("Owned IT parent role only; new physical database and schema paths use actual identical Flyway resources/driver.","Sentinel table demonstrates V1 upgrade preserves unrelated schema data; V1 contains no business tables.","Owned uniquelynamed test databases/schemas retained without cleanup; original IT public data/history untouched."))));}
-    @Test void actualFreshSchemaMigratesAllSevenVersionsAndConstraints() throws Exception {path(false,false);}
+    @Test void actualFreshSchemaMigratesAllNineVersionsAndConstraints() throws Exception {path(false,false);}
     @Test void actualV1SchemaUpgradePreservesSentinelAndIsIdempotent() throws Exception {path(true,false);}
 
-    @Test void actualFreshDatabaseMigratesAllSevenVersionsAndConstraints() throws Exception {path(false,true);}
+    @Test void actualFreshDatabaseMigratesAllNineVersionsAndConstraints() throws Exception {path(false,true);}
     @Test void actualV1DatabaseUpgradePreservesSentinelAndIsIdempotent() throws Exception {path(true,true);}
 
     @Test void v5AvatarRetirementPreservesAllAttemptMaterialAndCanonicalBundleDigest() throws Exception {
@@ -308,6 +308,82 @@ class SchemaMigrationPathsTest {
         assertEquals(parentHistory,history(current));assertEquals(parentStructure,structure(current,"public"));
         paths.add(Map.of("status","passed","mode","populated-v7-to-v8","schema",schema,"versions",versions(isolated),"preservation","CLOSED 4-key bundle_json and attempt/item/reward byte-identical; demo-a/demo-b display_name backfilled; asas-komunikasi-ms@1 RETIRED; LearningBundlePort reads legacy 4-key bundle cleanly"));
     }
+
+    @Test void v8ToV9RewritesBrowserSessionToThreeModeKioskAddsClassroomTablesAndPreservesHistory() throws Exception {
+        try(var c=current.getConnection()) {assertEquals("ppdk_learning_it",c.getCatalog());assertEquals("ppdk_it",c.getMetaData().getUserName());}
+        String schema="v9_classroom_"+UUID.randomUUID().toString().replace("-","");
+        var parentHistory=history(current);String parentStructure=structure(current,"public");
+        try(var c=current.getConnection();var statement=c.createStatement()){statement.execute("CREATE SCHEMA "+schema);}
+        DataSource isolated=new SchemaSource("ppdk_learning_it",schema);
+        assertEquals(8,migrate(flyway(isolated,schema,"8")));
+        var historyBefore=history(isolated);
+        var loader=getClass().getClassLoader();
+        var codec=new edu.usm.ppdk.infrastructure.adapter.port.ActivityDefinitionCodec();
+        var verifier=new edu.usm.ppdk.infrastructure.adapter.port.ContentResourceVerifier(loader);
+        var bundles=new edu.usm.ppdk.infrastructure.adapter.port.LearningBundlePort(codec,verifier);
+        Map<?,?> seed;
+        try(var input=loader.getResourceAsStream("seed/activities.json")){seed=json.readValue(input,Map.class);}
+        var enAct=codec.read(json.writeValueAsString(((List<?>)seed.get("activities")).get(0)));
+        UUID teacherA=UUID.randomUUID(),teacherB=UUID.randomUUID(),studentA=UUID.randomUUID(),studentB=UUID.randomUUID(),
+                planA=UUID.randomUUID(),revA=UUID.randomUUID(),ctxActive=UUID.randomUUID(),ctxClosed=UUID.randomUUID(),
+                deviceUuid=UUID.randomUUID(),attemptId=UUID.randomUUID(),
+                anonSession=UUID.randomUUID(),teacherSession=UUID.randomUUID(),learnerSession=UUID.randomUUID(),
+                classroomDevice=UUID.randomUUID(),unpairedHistorical=UUID.randomUUID(),kioskSession=UUID.randomUUID();
+        var settings=new edu.usm.ppdk.domain.identity.model.valobj.SupportSettingsVO(3,false,true,edu.usm.ppdk.domain.identity.model.valobj.RewardKindVO.STAR,"en");
+        var profile=new edu.usm.ppdk.domain.identity.model.valobj.OwnedStudentSnapshotVO(new edu.usm.ppdk.types.common.StudentId(studentA),new edu.usm.ppdk.types.common.TeacherId(teacherA),"V9 Student A",edu.usm.ppdk.domain.identity.model.valobj.AvatarKeyVO.AVATAR_1,settings,false,1);
+        var prepActive=new edu.usm.ppdk.domain.learning.model.entity.PrepareContextCommandEntity(new edu.usm.ppdk.types.common.ContextId(ctxActive),profile.id(),revA,1,deviceUuid);
+        var prepClosed=new edu.usm.ppdk.domain.learning.model.entity.PrepareContextCommandEntity(new edu.usm.ppdk.types.common.ContextId(ctxClosed),profile.id(),revA,1,deviceUuid);
+        var frozenActive=bundles.freeze(prepActive,profile,new edu.usm.ppdk.domain.curriculum.model.valobj.ExecutablePlanVO(planA,revA,List.of(enAct)));
+        var frozenClosed=bundles.freeze(prepClosed,profile,new edu.usm.ppdk.domain.curriculum.model.valobj.ExecutablePlanVO(planA,revA,List.of(enAct)));
+        try(var c=isolated.getConnection()) {
+            update(c,"INSERT INTO teacher(id,username,display_name,password_hash,created_at) VALUES(?,?,'Teacher A','migration-not-for-auth',CURRENT_TIMESTAMP)",teacherA,"v9a-"+teacherA);
+            update(c,"INSERT INTO teacher(id,username,display_name,password_hash,created_at) VALUES(?,?,'Teacher B','migration-not-for-auth',CURRENT_TIMESTAMP)",teacherB,"v9b-"+teacherB);
+            update(c,"INSERT INTO student_profile(id,owner_teacher_id,alias,avatar_key,option_count,celebration_enabled,reward_kind,language,version,created_at,updated_at) VALUES(?,?,?,'AVATAR_1',3,true,'STAR','en',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",studentA,teacherA,"V9 Student A");
+            update(c,"INSERT INTO student_profile(id,owner_teacher_id,alias,avatar_key,option_count,celebration_enabled,reward_kind,language,version,created_at,updated_at) VALUES(?,?,?,'AVATAR_2',2,false,'LEAF','ms',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",studentB,teacherB,"V9 Student B");
+            update(c,"INSERT INTO activity_version(activity_id,version,type,schema_version,locale,title,item_count,definition_json,digest,created_at) VALUES(?,1,?,1,?,?,?,?::jsonb,?,CURRENT_TIMESTAMP)",enAct.key().id(),enAct.type(),enAct.locale(),enAct.title(),enAct.itemCount(),codec.write(enAct),enAct.digest());
+            update(c,"INSERT INTO learning_plan(id,student_id,version,created_at,updated_at) VALUES(?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",planA,studentA);
+            update(c,"INSERT INTO plan_revision(id,plan_id,revision_number,created_at) VALUES(?,?,1,CURRENT_TIMESTAMP)",revA,planA);
+            update(c,"UPDATE learning_plan SET version=1,current_revision_id=? WHERE id=?",revA,planA);
+            update(c,"INSERT INTO plan_entry(plan_revision_id,position,activity_id,activity_version) VALUES(?,1,?,1)",revA,enAct.key().id());
+            update(c,"INSERT INTO learning_context(id,owner_teacher_id,student_id,plan_id,plan_revision_id,profile_version,status,device_id,prepare_payload,bundle_json,bundle_digest,created_at,activated_at) VALUES(?,?,?,?,?,1,'ACTIVE',?,?,?::jsonb,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",ctxActive,teacherA,studentA,planA,revA,deviceUuid,bundles.canonicalPrepare(prepActive),bundles.write(frozenActive),frozenActive.bundleDigest());
+            update(c,"INSERT INTO learning_context(id,owner_teacher_id,student_id,plan_id,plan_revision_id,profile_version,status,device_id,prepare_payload,bundle_json,bundle_digest,created_at,activated_at,closed_at) VALUES(?,?,?,?,?,1,'CLOSED',?,?,?::jsonb,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",ctxClosed,teacherA,studentA,planA,revA,deviceUuid,bundles.canonicalPrepare(prepClosed),bundles.write(frozenClosed),frozenClosed.bundleDigest());
+            update(c,"INSERT INTO attempt(id,context_id,student_id,activity_id,activity_version,device_id,payload_version,started_at,ended_at,received_at,active_ms,end_reason,state,canonical_payload,payload_hash,evidence_json,counts_json) VALUES(?,?,?,?,1,?,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,25,'FINISHED','completed',?,?,?::jsonb,?::jsonb)",attemptId,ctxClosed,studentA,enAct.key().id(),deviceUuid,"immutable v8 attempt","9".repeat(64),"{\"events\":[1]}","{\"correct\":5}");
+            update(c,"INSERT INTO item_result(attempt_id,item_id,position,visited,outcome,first_submitted,first_correct_unassisted,hinted,demonstrated,replay_count,active_ms,evidence_json) VALUES(?,'cup',1,true,'correct_first',true,true,false,false,0,25,'{\"choiceId\":\"c1\"}'::jsonb)",attemptId);
+            update(c,"INSERT INTO reward_grant(attempt_id,kind,granted_at) VALUES(?,'STAR',CURRENT_TIMESTAMP)",attemptId);
+            update(c,"INSERT INTO browser_session(id,credential_hash,mode,teacher_id,context_id,csrf_secret,created_at,last_seen_at,expires_at) VALUES(?,?,'ANONYMOUS',NULL,NULL,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '30 minutes')",anonSession,"1".repeat(64),"a".repeat(43));
+            update(c,"INSERT INTO browser_session(id,credential_hash,mode,teacher_id,context_id,csrf_secret,created_at,last_seen_at,expires_at) VALUES(?,?,'TEACHER',?,NULL,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '8 hours')",teacherSession,"2".repeat(64),teacherA,"b".repeat(43));
+            update(c,"INSERT INTO browser_session(id,credential_hash,mode,teacher_id,context_id,csrf_secret,created_at,last_seen_at,expires_at) VALUES(?,?,'LEARNER',NULL,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '8 hours')",learnerSession,"3".repeat(64),ctxActive,"c".repeat(43));
+        }
+        String attemptsBefore=preservedAttemptMaterial(isolated);
+        String contextsBefore=scalar(isolated,"SELECT md5(jsonb_agg(to_jsonb(c) ORDER BY c.id)::text) FROM learning_context c");
+        var migration=flyway(isolated,schema,"9");assertEquals(1,migrate(migration));
+        assertEquals(historyBefore,history(isolated).subList(0,8));
+        assertEquals(business,tables(isolated));
+        assertEquals(attemptsBefore,preservedAttemptMaterial(isolated));
+        assertEquals(contextsBefore,scalar(isolated,"SELECT md5(jsonb_agg(to_jsonb(c) ORDER BY c.id)::text) FROM learning_context c"));
+        assertEquals("0",scalar(isolated,"SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='browser_session' AND column_name='context_id'"));
+        assertEquals("1",scalar(isolated,"SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='browser_session' AND column_name='kiosk_device_id'"));
+        assertEquals("2",scalar(isolated,"SELECT count(*) FROM browser_session"));
+        assertEquals("0",scalar(isolated,"SELECT count(*) FROM browser_session WHERE id='"+learnerSession+"'::uuid"));
+        assertEquals("ANONYMOUS",scalar(isolated,"SELECT mode FROM browser_session WHERE id='"+anonSession+"'::uuid"));
+        assertEquals("TEACHER",scalar(isolated,"SELECT mode FROM browser_session WHERE id='"+teacherSession+"'::uuid"));
+        try(var c=isolated.getConnection()) {
+            c.setAutoCommit(false);
+            // Historical UNPAIRED row + active PAIRED row for same browser device_id succeeds (BR-43)
+            update(c,"INSERT INTO classroom_device(id,owner_teacher_id,device_id,label,status,paired_at,last_seen_at,unpaired_at,version) VALUES(?,?,?,'Tablet 1','UNPAIRED',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)",unpairedHistorical,teacherB,deviceUuid);
+            update(c,"INSERT INTO classroom_device(id,owner_teacher_id,device_id,label,status,current_context_id,current_student_id,paired_at,last_seen_at,version) VALUES(?,?,?,'Tablet 1','PAIRED',?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)",classroomDevice,teacherA,deviceUuid,ctxActive,studentA);
+            reject(c,"23505","INSERT INTO classroom_device(id,owner_teacher_id,device_id,label,status,paired_at,last_seen_at,version) VALUES('"+UUID.randomUUID()+"'::uuid,'"+teacherB+"'::uuid,'"+deviceUuid+"'::uuid,'Dup','PAIRED',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)");
+            reject(c,"23505","INSERT INTO classroom_device(id,owner_teacher_id,device_id,label,status,current_context_id,current_student_id,paired_at,last_seen_at,version) VALUES('"+UUID.randomUUID()+"'::uuid,'"+teacherA+"'::uuid,'"+UUID.randomUUID()+"'::uuid,'DupContext','PAIRED','"+ctxActive+"'::uuid,'"+studentA+"'::uuid,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)");
+            reject(c,"23503","INSERT INTO classroom_device(id,owner_teacher_id,device_id,label,status,current_context_id,current_student_id,paired_at,last_seen_at,version) VALUES('"+UUID.randomUUID()+"'::uuid,'"+teacherA+"'::uuid,'"+UUID.randomUUID()+"'::uuid,'CrossTenant','PAIRED','"+ctxClosed+"'::uuid,'"+studentB+"'::uuid,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)");
+            update(c,"INSERT INTO browser_session(id,credential_hash,mode,teacher_id,kiosk_device_id,csrf_secret,created_at,last_seen_at,expires_at) VALUES(?,?,'KIOSK',NULL,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '12 hours')",kioskSession,"4".repeat(64),classroomDevice,"d".repeat(43));
+            reject(c,"23514","INSERT INTO browser_session(id,credential_hash,mode,teacher_id,kiosk_device_id,csrf_secret,created_at,last_seen_at,expires_at) VALUES('"+UUID.randomUUID()+"'::uuid,'"+"5".repeat(64)+"','LEARNER',NULL,NULL,'"+"e".repeat(43)+"',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '1 hour')");
+            reject(c,"23514","INSERT INTO browser_session(id,credential_hash,mode,teacher_id,kiosk_device_id,csrf_secret,created_at,last_seen_at,expires_at) VALUES('"+UUID.randomUUID()+"'::uuid,'"+"6".repeat(64)+"','KIOSK','"+teacherA+"'::uuid,'"+classroomDevice+"'::uuid,'"+"f".repeat(43)+"',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '1 hour')");
+            c.rollback();
+        }
+        assertEquals(0,migrate(migration));
+        assertEquals(parentHistory,history(current));assertEquals(parentStructure,structure(current,"public"));
+        paths.add(Map.of("status","passed","mode","populated-v8-to-v9","schema",schema,"versions",versions(isolated),"preservation","LEARNER sessions purged, ANONYMOUS/TEACHER sessions and all learning_context/attempt/item/reward rows preserved, 4 classroom tables and KIOSK 3-mode constraints active"));
+    }
     private String rewireDigest(String modernJson, edu.usm.ppdk.domain.curriculum.model.aggregate.ActivityVersionAggregate newer,
                                 edu.usm.ppdk.domain.curriculum.model.aggregate.ActivityVersionAggregate older) {
         String replaced=modernJson
@@ -347,8 +423,8 @@ class SchemaMigrationPathsTest {
             Object first=flyway(isolated,schema,"1");assertEquals(1,migrate(first));assertEquals(List.of("1"),versions(isolated));assertEquals(Set.of(),tables(isolated));
             try(var c=isolated.getConnection();var s=c.createStatement()){s.execute("CREATE TABLE b16_marker(id integer PRIMARY KEY, value text NOT NULL)");s.execute("INSERT INTO b16_marker VALUES(1,'v1-preserved')");}
         }
-        Object migration=flyway(isolated,schema,null);assertEquals(upgrade?7:8,migrate(migration));invoke(migration,"validate",new Class<?>[]{});
-        assertEquals(List.of("1","2","3","4","5","6","7","8"),versions(isolated));assertEquals(business,tables(isolated));assertEquals(publicBefore,history(isolated));
+        Object migration=flyway(isolated,schema,null);assertEquals(upgrade?8:9,migrate(migration));invoke(migration,"validate",new Class<?>[]{});
+        assertEquals(List.of("1","2","3","4","5","6","7","8","9"),versions(isolated));assertEquals(business,tables(isolated));assertEquals(publicBefore,history(isolated));
         var assertions=constraints(isolated,schema);
         String before=fingerprint(isolated);assertEquals(0,migrate(migration));invoke(migration,"validate",new Class<?>[]{});assertEquals(before,fingerprint(isolated));
         if(upgrade)assertEquals("v1-preserved",scalar(isolated,"SELECT value FROM b16_marker WHERE id=1"));
@@ -401,8 +477,20 @@ class SchemaMigrationPathsTest {
                 assertTrue(scalar(source,"SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='attempt_student_ended_idx'").contains("context_id"));
                 assertTrue(scalar(source,"SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='attempt_context_activity_idx'").contains("INCLUDE"));
                 assertTrue(scalar(source,"SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='one_active_context_per_student'").contains("WHERE"));
+                UUID deviceRow=UUID.randomUUID(),rawDevice=UUID.randomUUID(),helpOpen=UUID.randomUUID(),helpResolved=UUID.randomUUID();
+                try(var s=c.prepareStatement("INSERT INTO classroom_device(id,owner_teacher_id,device_id,label,status,paired_at,last_seen_at,version) VALUES(?,?,?,'Tablet 1','PAIRED',CAST(? AS timestamptz),CAST(? AS timestamptz),1)")){s.setObject(1,deviceRow);s.setObject(2,teacher);s.setObject(3,rawDevice);s.setString(4,time);s.setString(5,time);assertEquals(1,s.executeUpdate());}
+                reject(c,"23514","INSERT INTO classroom_device(id,owner_teacher_id,device_id,label,status,paired_at,last_seen_at,version) VALUES('"+UUID.randomUUID()+"'::uuid,'"+teacher+"'::uuid,'"+UUID.randomUUID()+"'::uuid,'   ','PAIRED',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)");
+                reject(c,"23505","INSERT INTO classroom_device(id,owner_teacher_id,device_id,label,status,paired_at,last_seen_at,version) VALUES('"+UUID.randomUUID()+"'::uuid,'"+teacher+"'::uuid,'"+rawDevice+"'::uuid,'Tablet 2','PAIRED',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)");
+                reject(c,"23514","INSERT INTO device_pairing_token(id,owner_teacher_id,token_hash,short_code_hash,created_at,expires_at) VALUES('"+UUID.randomUUID()+"'::uuid,'"+teacher+"'::uuid,'not-hex','"+"b".repeat(64)+"',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '10 minutes')");
+                reject(c,"23514","INSERT INTO device_live_state(classroom_device_id,owner_teacher_id,screen,state_json,last_interaction_at,updated_at) VALUES('"+deviceRow+"'::uuid,'"+teacher+"'::uuid,'STANDBY','[]'::jsonb,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
+                reject(c,"23514","INSERT INTO device_live_state(classroom_device_id,owner_teacher_id,screen,state_json,last_interaction_at,updated_at) VALUES('"+deviceRow+"'::uuid,'"+teacher+"'::uuid,'STANDBY',jsonb_build_object('pad',repeat('x',4100)),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
+                reject(c,"23503","INSERT INTO device_live_state(classroom_device_id,owner_teacher_id,screen,state_json,last_interaction_at,updated_at) VALUES('"+deviceRow+"'::uuid,'"+UUID.randomUUID()+"'::uuid,'STANDBY','{}'::jsonb,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
+                try(var s=c.prepareStatement("INSERT INTO device_help_request(id,classroom_device_id,owner_teacher_id,student_id,status,reason,requested_at,resolved_at) VALUES(?,?,?,?,'RESOLVED','learner_button',CAST(? AS timestamptz),CAST(? AS timestamptz))")){s.setObject(1,helpResolved);s.setObject(2,deviceRow);s.setObject(3,teacher);s.setObject(4,student);s.setString(5,time);s.setString(6,time);assertEquals(1,s.executeUpdate());}
+                try(var s=c.prepareStatement("INSERT INTO device_help_request(id,classroom_device_id,owner_teacher_id,student_id,status,reason,requested_at) VALUES(?,?,?,?,'OPEN','learner_button',CAST(? AS timestamptz))")){s.setObject(1,helpOpen);s.setObject(2,deviceRow);s.setObject(3,teacher);s.setObject(4,student);s.setString(5,time);assertEquals(1,s.executeUpdate());}
+                reject(c,"23505","INSERT INTO device_help_request(id,classroom_device_id,owner_teacher_id,student_id,status,reason,requested_at,acknowledged_at) VALUES('"+UUID.randomUUID()+"'::uuid,'"+deviceRow+"'::uuid,'"+teacher+"'::uuid,'"+student+"'::uuid,'ACKNOWLEDGED','learner_button',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
+                reject(c,"23514","INSERT INTO browser_session(id,credential_hash,mode,csrf_secret,created_at,last_seen_at,expires_at) VALUES('"+UUID.randomUUID()+"'::uuid,'"+"c".repeat(64)+"','KIOSK','"+"d".repeat(43)+"',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '12 hours')");
                 c.commit();
-                return List.of("13exactbusinessTables","V1-V8checksumsMatchPublic","UUIDtypedRoundTrip","UnicodeAlias","UTCmillisecondInstant","23514settings","23503ownerFK","23514username","23505teacherPK","JSONBobjectNestedRoundTrip","23514doubleEncodedJSON","V8constraintsAndFourAttemptIndexes","ACTIVEpartialUniqueDefinition","repeatMigrateZeroAndDataFingerprintUnchanged");
+                return List.of("17exactbusinessTables","V1-V9checksumsMatchPublic","UUIDtypedRoundTrip","UnicodeAlias","UTCmillisecondInstant","23514settings","23503ownerFK","23514username","23505teacherPK","JSONBobjectNestedRoundTrip","23514doubleEncodedJSON","V8constraintsAndFourAttemptIndexes","V9classroomTablesAnd3ModeKioskConstraints","ACTIVEpartialUniqueDefinition","repeatMigrateZeroAndDataFingerprintUnchanged");
             } finally {c.rollback();}
         }
     }

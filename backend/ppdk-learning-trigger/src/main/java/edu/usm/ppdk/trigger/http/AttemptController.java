@@ -32,8 +32,8 @@ public final class AttemptController {
         Object attr = request.getAttribute(SessionAuthenticationFilter.SESSION);
         if (attr instanceof SessionSecurityDTO security && security.session() != null) {
             var session = security.session();
-            if ("LEARNER".equals(session.mode()) && session.contextId() != null) {
-                return "LEARNER:" + session.contextId() + '\u0000' + ip;
+            if ("KIOSK".equals(session.mode()) && session.classroomDeviceId() != null) {
+                return "KIOSK:" + session.classroomDeviceId() + '\u0000' + ip;
             }
             if ("TEACHER".equals(session.mode()) && session.teacherId() != null) {
                 return "TEACHER:" + session.teacherId() + '\u0000' + ip;

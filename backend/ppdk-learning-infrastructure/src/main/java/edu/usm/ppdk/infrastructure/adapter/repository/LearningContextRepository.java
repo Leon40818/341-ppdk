@@ -23,6 +23,10 @@ public final class LearningContextRepository implements ILearningContextReposito
     public Optional<LearningContextAggregate> find(ContextId id, boolean lock) {
         return Optional.ofNullable(RepositoryCalls.run(() -> dao.find(id.value().toString(),lock))).map(records::domain);
     }
+    public Optional<ContextId> findActiveContextIdByStudent(StudentId student) {
+        return Optional.ofNullable(RepositoryCalls.run(() -> dao.findActiveContextIdByStudent(student.value().toString())))
+                .map(id -> new ContextId(UUID.fromString(id)));
+    }
     public boolean hasOtherActive(StudentId student, ContextId context) {
         return RepositoryCalls.run(() -> dao.hasOtherActive(student.value().toString(),context.value().toString()));
     }

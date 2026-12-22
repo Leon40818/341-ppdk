@@ -48,6 +48,15 @@ public final class SlidingWindowRateLimiter {
     }
 
     public synchronized void acquire(String key, Instant now) {
+        checkOnly(key, now);
+        recordEvent(key, now);
+    }
+
+    public void checkOnly(String key) {
+        checkOnly(key, clock.instant());
+    }
+
+    public synchronized void checkOnly(String key, Instant now) {
         Objects.requireNonNull(key, "key is required");
         Objects.requireNonNull(now, "now is required");
         Instant cutoff = now.minus(window);
@@ -59,6 +68,20 @@ public final class SlidingWindowRateLimiter {
                 long seconds = ceilSeconds(Duration.between(now, retryAt));
                 throw new BusinessException("RATE_LIMITED", "Too many requests; retry later", Duration.ofSeconds(seconds));
             }
+        }
+    }
+
+    public void recordEvent(String key) {
+        recordEvent(key, clock.instant());
+    }
+
+    public synchronized void recordEvent(String key, Instant now) {
+        Objects.requireNonNull(key, "key is required");
+        Objects.requireNonNull(now, "now is required");
+        Instant cutoff = now.minus(window);
+        Deque<Instant> timestamps = buckets.get(key);
+        if (timestamps != null) {
+            evictExpired(timestamps, cutoff);
         } else {
             if (buckets.size() >= maxKeys) {
                 purgeExpiredBuckets(cutoff);
