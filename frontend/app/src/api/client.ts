@@ -156,15 +156,49 @@ const id = encodeURIComponent;
 const studentPath = (studentId: string) => '/api/v1/students/' + id(studentId);
 const contextPath = (contextId: string) => '/api/v1/learning-contexts/' + id(contextId);
 const attemptPath = (attemptId: string) => '/api/v1/attempts/' + id(attemptId);
+const classroomDevicePath = (classroomDeviceId: string) =>
+  '/api/v1/classroom/devices/' + id(classroomDeviceId);
+const pairingTokenPath = (tokenId: string) => '/api/v1/classroom/pairing-tokens/' + id(tokenId);
+const helpRequestPath = (helpRequestId: string) =>
+  '/api/v1/classroom/help-requests/' + id(helpRequestId);
+
+function rememberDeviceEtag(device: DTO['ClassroomDeviceView']) {
+  etags.set(classroomDevicePath(device.classroomDeviceId), `"${device.version}"`);
+  return device;
+}
+
+async function sendNoContent(
+  path: string,
+  method: string,
+  body?: unknown,
+  allowDuringTransition = false,
+): Promise<void> {
+  const response = await send(
+    path,
+    {
+      method,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    },
+    true,
+    allowDuringTransition,
+  );
+  if (response.status !== 204) throw new ApiResponseError(response.status);
+  assertApiTransportReady();
+}
+
 function write<K extends keyof DTO>(
   schema: K,
   path: string,
   method: string,
   body?: unknown,
   versioned = false,
-  options?: { allowDuringTransition?: boolean; etagPath?: (value: DTO[K]) => string },
+  options?: {
+    allowDuringTransition?: boolean;
+    etagPath?: (value: DTO[K]) => string;
+    explicitIfMatch?: string;
+  },
 ) {
-  const etag = etags.get(path);
+  const etag = options?.explicitIfMatch ?? etags.get(path);
   return request(
     schema,
     path,
@@ -233,34 +267,8 @@ export const api = {
   plan: (studentId: string) => request('Plan', studentPath(studentId) + '/plan'),
   replacePlan: (studentId: string, body: DTO['PlanWrite']) =>
     write('Plan', studentPath(studentId) + '/plan', 'PUT', body, true),
-  prepare: (body: DTO['PrepareContextRequest']) =>
-    write('ContextInfo', '/api/v1/learning-contexts', 'POST', body),
   context: (contextId: string) => request('ContextInfo', contextPath(contextId)),
   bundle: (contextId: string) => request('LearningBundle', contextPath(contextId) + '/bundle'),
-  activate: (contextId: string, bundleDigest: string) =>
-    runSessionTransition(() =>
-      write(
-        'ActivationReceipt',
-        contextPath(contextId) + '/activate',
-        'POST',
-        { bundleDigest },
-        false,
-        { allowDuringTransition: true },
-      ),
-    ),
-  close: (contextId: string) => write('ContextInfo', contextPath(contextId) + '/close', 'POST'),
-  teacherSession: (contextId: string, body: DTO['LoginRequest']) =>
-    runSessionTransition(() =>
-      write('SessionView', contextPath(contextId) + '/teacher-session', 'POST', body, false, {
-        allowDuringTransition: true,
-      }),
-    ),
-  resumeContext: (contextId: string) =>
-    runSessionTransition(() =>
-      write('SessionView', contextPath(contextId) + '/resume', 'POST', undefined, false, {
-        allowDuringTransition: true,
-      }),
-    ),
   putAttempt: (envelope: Envelope) =>
     write('AttemptReceipt', attemptPath(envelope.attemptId), 'PUT', envelope),
   attempt: (attemptId: string) => request('AttemptDetail', attemptPath(attemptId)),
@@ -270,4 +278,101 @@ export const api = {
     request('StudentContextListResponse', studentPath(studentId) + '/contexts' + query(filters)),
   summary: (studentId: string, filters: Record<string, string | number | undefined> = {}) =>
     request('Summary', studentPath(studentId) + '/summary' + query(filters)),
+
+  // Teacher Classroom supervision & 1-to-N dispatch (11 REST operations)
+  issuePairingToken: (body: DTO['IssuePairingTokenRequest'] = {}) =>
+    write('PairingTokenIssued', '/api/v1/classroom/pairing-tokens', 'POST', body),
+  revokePairingToken: (tokenId: string) => sendNoContent(pairingTokenPath(tokenId), 'DELETE'),
+  classroomDevices: async () => {
+    const response = await request('ClassroomDeviceListResponse', '/api/v1/classroom/devices');
+    for (const device of response.devices) rememberDeviceEtag(device);
+    return response;
+  },
+  renameClassroomDevice: async (
+    classroomDeviceId: string,
+    body: DTO['RenameClassroomDeviceRequest'],
+    version?: number,
+  ) =>
+    rememberDeviceEtag(
+      await write(
+        'ClassroomDeviceView',
+        classroomDevicePath(classroomDeviceId),
+        'PATCH',
+        body,
+        true,
+        version !== undefined ? { explicitIfMatch: `"${version}"` } : undefined,
+      ),
+    ),
+  unpairClassroomDevice: (classroomDeviceId: string) =>
+    sendNoContent(classroomDevicePath(classroomDeviceId), 'DELETE'),
+  assignStudentToDevice: async (classroomDeviceId: string, body: DTO['AssignDeviceRequest']) => {
+    const assigned = await write(
+      'DeviceAssignmentResponse',
+      classroomDevicePath(classroomDeviceId) + '/assign',
+      'POST',
+      body,
+    );
+    rememberDeviceEtag(assigned.device);
+    return assigned;
+  },
+  cancelDeviceAssignment: async (classroomDeviceId: string) =>
+    rememberDeviceEtag(
+      await write(
+        'ClassroomDeviceView',
+        classroomDevicePath(classroomDeviceId) + '/cancel-assign',
+        'POST',
+      ),
+    ),
+  releaseClassroomDevice: async (
+    classroomDeviceId: string,
+    body: DTO['ReleaseDeviceRequest'] = { force: false },
+  ) =>
+    rememberDeviceEtag(
+      await write(
+        'ClassroomDeviceView',
+        classroomDevicePath(classroomDeviceId) + '/release',
+        'POST',
+        body,
+      ),
+    ),
+  deviceSnapshot: async (classroomDeviceId: string) => {
+    const snapshot = await request(
+      'DeviceObservationSnapshot',
+      classroomDevicePath(classroomDeviceId) + '/snapshot',
+    );
+    rememberDeviceEtag(snapshot.device);
+    return snapshot;
+  },
+  acknowledgeHelpRequest: (helpRequestId: string) =>
+    write('HelpRequestView', helpRequestPath(helpRequestId) + '/acknowledge', 'POST'),
+  resolveHelpRequest: (helpRequestId: string) =>
+    write('HelpRequestView', helpRequestPath(helpRequestId) + '/resolve', 'POST'),
+
+  // Kiosk Student Tablet operations (8 REST operations)
+  pairKioskDevice: async (body: DTO['PairKioskDeviceRequest']) => {
+    const session = await runSessionTransition(() =>
+      write('SessionView', '/api/v1/kiosk/pair', 'POST', body, false, {
+        allowDuringTransition: true,
+      }),
+    );
+    await refreshCsrf();
+    return session;
+  },
+  kioskState: () => request('KioskStateResponse', '/api/v1/kiosk/state'),
+  activateKioskContext: (contextId: string, bundleDigest: string) =>
+    write('ActivationReceipt', `/api/v1/kiosk/contexts/${id(contextId)}/activate`, 'POST', {
+      bundleDigest,
+    }),
+  updateKioskLiveState: (body: DTO['LiveStateUpdateRequest']) =>
+    write('DeviceLiveState', '/api/v1/kiosk/live-state', 'PUT', body),
+  requestKioskHelp: (body: DTO['CreateHelpRequest'] = { reason: 'learner_button' }) =>
+    write('HelpRequestView', '/api/v1/kiosk/help-request', 'POST', body),
+  cancelKioskHelp: () => sendNoContent('/api/v1/kiosk/help-request/cancel', 'POST'),
+  acknowledgeKioskRelease: () => write('KioskStateResponse', '/api/v1/kiosk/release-ack', 'POST'),
+  unpairKioskSelf: async (body: DTO['LoginRequest']) => {
+    await runSessionTransition(() =>
+      sendNoContent('/api/v1/kiosk/unpair-self', 'POST', body, true),
+    );
+    await refreshCsrf();
+  },
 };

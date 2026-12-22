@@ -29,7 +29,7 @@ function checkPrecacheManifest(dir, files) {
   const actual = [...manifest.assets].sort();
   if (JSON.stringify(expected) !== JSON.stringify(actual))
     throw new Error('precache-manifest.json does not match emitted assets in ' + dir);
-  for (const required of ['LearnerArea', 'AdultHelp', 'parse', 'ReportCharts']) {
+  for (const required of ['LearnerArea', 'ClassroomArea', 'parse', 'ReportCharts']) {
     if (!actual.some((asset) => asset.includes(required)))
       throw new Error(`Missing lazy chunk ${required} in ${dir}/precache-manifest.json`);
   }

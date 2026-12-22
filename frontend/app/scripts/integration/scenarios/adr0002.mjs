@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { signOut } from './teacher.mjs';
+import { pairAndDispatchKiosk, releaseAndUnpairKiosk } from './learning.mjs';
 
 function readPrivateCredentials(backendRoot) {
   return JSON.parse(
@@ -35,17 +36,16 @@ function runPsql(sql) {
     .trim();
 }
 
-async function auditPageA11yAndLayout(h, label, widths = [1440, 390]) {
-  const { page } = h;
+async function auditPageA11yAndLayout(h, label, widths = [1440, 390], targetPage = h.page) {
   h.result.a11yAudits ??= [];
   for (const width of widths) {
-    await page.setViewportSize({ width, height: width < 640 ? 844 : 950 });
-    await page.waitForTimeout(60);
-    const overflow = await page.evaluate(() => ({
+    await targetPage.setViewportSize({ width, height: width < 640 ? 844 : 950 });
+    await targetPage.waitForTimeout(60);
+    const overflow = await targetPage.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
       innerWidth: window.innerWidth,
     }));
-    const axe = await new AxeBuilder({ page }).analyze();
+    const axe = await new AxeBuilder({ page: targetPage }).analyze();
     const serious = axe.violations
       .filter((v) => ['critical', 'serious'].includes(v.impact ?? ''))
       .map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
@@ -62,32 +62,7 @@ async function auditPageA11yAndLayout(h, label, widths = [1440, 390]) {
     );
     h.check(`Zero serious/critical axe violations on ${label} at ${width}px`, serious.length === 0);
   }
-  await page.setViewportSize({ width: 1440, height: 950 });
-}
-
-async function fillAdultVerify(h, user = 'a') {
-  const { page, expect } = h;
-  await expect(page).toHaveURL(h.options.browserOrigin + '/learn/teacher');
-  const disclosure = page.locator('details.adult-verify-disclosure');
-  await disclosure.waitFor({ state: 'attached' });
-  if ((await disclosure.getAttribute('open')) === null) {
-    await disclosure
-      .locator('summary', { hasText: 'Verify as teacher to end session or manage settings' })
-      .click();
-  }
-  await page.getByLabel('Username', { exact: true }).fill(`demo-${user}`);
-  const control = page.getByLabel('Password', { exact: true });
-  await control.waitFor({ state: 'visible' });
-  let password = readPrivateCredentials(h.options.backendRoot)[
-    `PPDK_DEMO_PASSWORD_${user.toUpperCase()}`
-  ];
-  if (typeof password !== 'string' || !password) throw new Error('Private input unavailable.');
-  try {
-    await control.fill(password);
-  } finally {
-    password = undefined;
-  }
-  await page.getByRole('button', { name: 'Verify teacher', exact: true }).click();
+  await targetPage.setViewportSize({ width: 1440, height: 950 });
 }
 
 async function testDynamicRegistrationAndRotation(h) {
@@ -430,170 +405,154 @@ async function testBmJourneyProgressAndAdultHelp(h) {
   await page.getByRole('button', { name: 'Save activities', exact: true }).click();
   await expect(page.getByRole('heading', { name: alias, exact: true })).toBeVisible();
 
-  // Prepare learning + Check sound -> Play test -> Done -> Start learning
-  await page.getByRole('link', { name: 'Prepare learning', exact: true }).click();
-  const [prepRes] = await Promise.all([
-    page.waitForResponse(
-      (r) =>
-        new URL(r.url()).pathname === '/api/v1/learning-contexts' &&
-        r.request().method() === 'POST',
-    ),
-    page.getByRole('button', { name: 'Prepare learning', exact: true }).click(),
-  ]);
-  const contextInfo = await prepRes.json();
-  h.result.synthetic.contextId = contextInfo.contextId;
-  await page.getByRole('button', { name: 'Check sound', exact: true }).first().click();
-  const soundDialog = page.getByRole('dialog', { name: 'Check sound' });
-  await soundDialog.getByRole('button', { name: 'Play test', exact: true }).click();
-  await expect(soundDialog.getByText('Test sound started.', { exact: true })).toBeVisible();
-  await soundDialog.getByRole('button', { name: 'Done', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Start learning', exact: true })).toBeEnabled();
-  await page.getByRole('button', { name: 'Start learning', exact: true }).click();
+  // Pair isolated Kiosk BrowserContext & dispatch BM student via Classroom v2
+  let kiosk;
+  let classroomDeviceId;
+  let selectAttemptId;
+  let orderAttemptId;
+  try {
+    const dispatched = await pairAndDispatchKiosk(h, {
+      corruptResource: false,
+      tabletLabel: 'BM Kiosk Tablet',
+    });
+    kiosk = dispatched.kiosk;
+    classroomDeviceId = dispatched.classroomDeviceId;
+    const contextInfo = { contextId: dispatched.contextId };
+    const kPage = kiosk.page;
 
-  await expect(page.locator('main.learner-main')).toHaveAttribute('lang', 'ms');
-  await expect(page.getByRole('heading', { name: 'Aktiviti anda', exact: true })).toBeVisible();
+    await expect(kPage.locator('main.learner-main')).toHaveAttribute('lang', 'ms');
+    await expect(kPage.getByRole('heading', { name: 'Aktiviti anda', exact: true })).toBeVisible();
 
-  // LEARNER session isolation on POST /api/v1/auth/register -> 403 ROLE_FORBIDDEN
-  const learnerRegAttempt = await h.call('/api/v1/auth/register', {
-    method: 'POST',
-    body: {
-      registrationKey: 'ignored-in-learner-mode',
-      username: 'blocked-learner-reg',
-      displayName: 'Blocked',
-      password: 'SyntheticPass!99',
-    },
-  });
-  const sessionAfterBlocked = await h.call('/api/v1/auth/session');
-  h.check(
-    'LEARNER session rejected on POST /api/v1/auth/register with 403 ROLE_FORBIDDEN without revoking session',
-    learnerRegAttempt.status === 403 &&
-      learnerRegAttempt.body.code === 'ROLE_FORBIDDEN' &&
-      sessionAfterBlocked.body.mode === 'LEARNER' &&
-      sessionAfterBlocked.body.contextId === contextInfo.contextId,
-  );
+    // KIOSK session isolation on POST /api/v1/auth/register -> 403 ROLE_FORBIDDEN
+    const kioskRegAttempt = await kiosk.call('/api/v1/auth/register', {
+      method: 'POST',
+      body: {
+        registrationKey: 'ignored-in-kiosk-mode',
+        username: 'blocked-kiosk-reg',
+        displayName: 'Blocked',
+        password: 'SyntheticPass!99',
+      },
+    });
+    const sessionAfterBlocked = await kiosk.call('/api/v1/auth/session');
+    h.check(
+      'KIOSK session rejected on POST /api/v1/auth/register with 403 ROLE_FORBIDDEN without revoking session',
+      kioskRegAttempt.status === 403 &&
+        kioskRegAttempt.body.code === 'ROLE_FORBIDDEN' &&
+        sessionAfterBlocked.body.mode === 'KIOSK' &&
+        sessionAfterBlocked.body.contextId === contextInfo.contextId,
+    );
 
-  // Activity 1: SELECT_ONE (Objek harian) with 2-stage Help on Question 1
-  await page.getByRole('button', { name: 'Mula aktiviti', exact: true }).click();
-  await expect(page).toHaveURL(/\/learn\/attempt\//);
-  const selectAttemptId = new URL(page.url()).pathname.split('/').at(-1);
-  await expect(page.getByText('Soalan 1 daripada 5', { exact: true })).toBeVisible();
-  await auditPageA11yAndLayout(h, 'learning-select-ms');
+    // Activity 1: SELECT_ONE (Objek harian) with 2-stage Help on Question 1
+    await kPage.getByRole('button', { name: 'Mula aktiviti', exact: true }).click();
+    await expect(kPage).toHaveURL(/\/learn\/attempt\//);
+    selectAttemptId = new URL(kPage.url()).pathname.split('/').at(-1);
+    await expect(kPage.getByText('Soalan 1 daripada 5', { exact: true })).toBeVisible();
+    await auditPageA11yAndLayout(h, 'learning-select-ms', [1440, 390], kPage);
 
-  await page.getByRole('button', { name: 'Minta bantuan', exact: true }).click();
-  await expect(page.locator('[data-help-dimmed="true"]')).toHaveCount(1);
-  await expect(page.locator('[data-help-dimmed="true"]')).toBeDisabled();
-  await expect(page.locator('[data-help-target="true"]')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Lagi bantuan', exact: true })).toBeEnabled();
+    await kPage.getByRole('button', { name: 'Minta bantuan', exact: true }).click();
+    await expect(kPage.locator('[data-help-dimmed="true"]')).toHaveCount(1);
+    await expect(kPage.locator('[data-help-dimmed="true"]')).toBeDisabled();
+    await expect(kPage.locator('[data-help-target="true"]')).toHaveCount(0);
+    await expect(kPage.getByRole('button', { name: 'Lagi bantuan', exact: true })).toBeEnabled();
 
-  await page.getByRole('button', { name: 'Lagi bantuan', exact: true }).click();
-  await expect(page.locator('[data-help-target="true"]')).toHaveCount(1);
-  await expect(
-    page.getByRole('button', { name: 'Bantuan ditunjukkan', exact: true }),
-  ).toBeDisabled();
+    await kPage.getByRole('button', { name: 'Lagi bantuan', exact: true }).click();
+    await expect(kPage.locator('[data-help-target="true"]')).toHaveCount(1);
+    await expect(
+      kPage.getByRole('button', { name: 'Bantuan ditunjukkan', exact: true }),
+    ).toBeDisabled();
 
-  for (const [idx, answer] of ['Cawan', 'Kasut', 'Buku', 'Sudu', 'Beg'].entries()) {
-    await page.getByRole('button', { name: answer, exact: true }).click();
-    await page
-      .getByRole('button', { name: idx === 4 ? 'Tamatkan aktiviti' : 'Teruskan', exact: true })
-      .click();
-  }
-  await expect(page.getByRole('heading', { name: 'Aktiviti selesai', exact: true })).toBeVisible();
-  await expect(page.getByText('Disahkan oleh perkhidmatan', { exact: true })).toBeVisible();
-
-  // Activity 2: ORDER_STEPS (Urutan harian)
-  await page.getByRole('button', { name: 'Aktiviti seterusnya', exact: true }).click();
-  await expect(page).toHaveURL(/\/learn\/attempt\//);
-  const orderAttemptId = new URL(page.url()).pathname.split('/').at(-1);
-  await expect(page.getByText('Soalan 1 daripada 3', { exact: true })).toBeVisible();
-
-  // Step 1 Help on Question 1 -> next card highlighted, keyboard focus-visible preserved, zero support events, user finishes independently
-  await page.getByRole('button', { name: 'Minta bantuan', exact: true }).click();
-  await expect(page.locator('[data-help-next-step="true"]')).toHaveCount(1);
-  await expect(page.locator('[data-help-next-step="true"]')).toBeEnabled();
-  await page.locator('.learner-instruction').focus();
-  let focusedCue = false;
-  for (let i = 0; i < 6; i++) {
-    await page.keyboard.press('Tab');
-    if (await page.evaluate(() => document.activeElement?.classList.contains('next-step-cue'))) {
-      focusedCue = true;
-      break;
+    for (const [idx, answer] of ['Cawan', 'Kasut', 'Buku', 'Sudu', 'Beg'].entries()) {
+      await kPage.getByRole('button', { name: answer, exact: true }).click();
+      await kPage
+        .getByRole('button', { name: idx === 4 ? 'Tamatkan aktiviti' : 'Teruskan', exact: true })
+        .click();
     }
-  }
-  const cueFocusOk = focusedCue
-    ? await page.evaluate(() => {
-        const el = document.activeElement;
-        const cs = el ? getComputedStyle(el) : null;
-        return Boolean(el?.matches(':focus-visible') && cs && cs.outlineOffset !== '-3px');
-      })
-    : false;
-  h.check('next-step-cue preserves distinct keyboard :focus-visible outline ring', cueFocusOk);
-  await auditPageA11yAndLayout(h, 'learning-order-ms-step1');
-  for (const label of ['Basahkan tangan', 'Guna sabun', 'Bilas tangan']) {
-    await page
-      .getByRole('button', { name: `Tambah ${label} ke langkah seterusnya`, exact: true })
+    await expect(
+      kPage.getByRole('heading', { name: 'Aktiviti selesai', exact: true }),
+    ).toBeVisible();
+    await expect(kPage.getByText('Disahkan oleh perkhidmatan', { exact: true })).toBeVisible();
+
+    // Activity 2: ORDER_STEPS (Urutan harian)
+    await kPage.getByRole('button', { name: 'Aktiviti seterusnya', exact: true }).click();
+    await expect(kPage).toHaveURL(/\/learn\/attempt\//);
+    orderAttemptId = new URL(kPage.url()).pathname.split('/').at(-1);
+    await expect(kPage.getByText('Soalan 1 daripada 3', { exact: true })).toBeVisible();
+
+    // Step 1 Help on Question 1 -> next card highlighted, keyboard focus-visible preserved, zero support events
+    await kPage.getByRole('button', { name: 'Minta bantuan', exact: true }).click();
+    await expect(kPage.locator('[data-help-next-step="true"]')).toHaveCount(1);
+    await expect(kPage.locator('[data-help-next-step="true"]')).toBeEnabled();
+    await kPage.locator('.learner-instruction').focus();
+    let focusedCue = false;
+    for (let i = 0; i < 6; i++) {
+      await kPage.keyboard.press('Tab');
+      if (await kPage.evaluate(() => document.activeElement?.classList.contains('next-step-cue'))) {
+        focusedCue = true;
+        break;
+      }
+    }
+    const cueFocusOk = focusedCue
+      ? await kPage.evaluate(() => {
+          const el = document.activeElement;
+          const cs = el ? getComputedStyle(el) : null;
+          return Boolean(el?.matches(':focus-visible') && cs && cs.outlineOffset !== '-3px');
+        })
+      : false;
+    h.check('next-step-cue preserves distinct keyboard :focus-visible outline ring', cueFocusOk);
+    await auditPageA11yAndLayout(h, 'learning-order-ms-step1', [1440, 390], kPage);
+    for (const label of ['Basahkan tangan', 'Guna sabun', 'Bilas tangan']) {
+      await kPage
+        .getByRole('button', { name: `Tambah ${label} ke langkah seterusnya`, exact: true })
+        .click();
+    }
+    await expect(kPage.getByText('Semak urutan anda', { exact: true })).toBeVisible();
+    await kPage.getByRole('button', { name: 'Semak', exact: true }).click();
+    await kPage.getByRole('button', { name: 'Teruskan', exact: true }).click();
+
+    // Step 2 Help on Question 2 -> DEMO_REVEALED + Selesai contoh
+    await expect(kPage.getByText('Soalan 2 daripada 3', { exact: true })).toBeVisible();
+    await kPage.getByRole('button', { name: 'Minta bantuan', exact: true }).click();
+    await kPage.getByRole('button', { name: 'Lagi bantuan', exact: true }).click();
+    await expect(kPage.getByRole('button', { name: 'Semak', exact: true })).toHaveCount(0);
+    await kPage.getByRole('button', { name: 'Selesai contoh', exact: true }).click();
+    await kPage.getByRole('button', { name: 'Teruskan', exact: true }).click();
+
+    // Question 3 -> Break -> distraction-free bilingual Ask teacher (zero password input!) -> Teacher Acknowledge -> Continue learning
+    await expect(kPage.getByText('Soalan 3 daripada 3', { exact: true })).toBeVisible();
+    await kPage.getByRole('button', { name: 'Rehat', exact: true }).click();
+    await kPage.getByRole('button', { name: 'Minta bantuan guru', exact: true }).click();
+    const askCard = kPage.getByTestId('kiosk-ask-teacher-card');
+    await expect(askCard).toBeVisible();
+    await expect(askCard).toContainText('Guru anda telah dimaklumkan. Sila tunggu sebentar.');
+    h.check(
+      'BM Ask teacher Kiosk card contains zero teacher password inputs',
+      (await kPage.locator('input[type="password"]').count()) === 0,
+    );
+    await auditPageA11yAndLayout(h, 'kiosk-ask-teacher-ms', [1440, 390], kPage);
+
+    const helpStrip = page.getByTestId('classroom-help-alert-strip');
+    await expect(helpStrip).toBeVisible({ timeout: 4000 });
+    await helpStrip.getByRole('button', { name: 'Acknowledge', exact: true }).click();
+    await expect(askCard).toContainText('Guru anda sedang datang. Sila tunggu sebentar.', {
+      timeout: 4000,
+    });
+    await askCard
+      .getByRole('button', { name: 'Teruskan belajar · Continue learning', exact: true })
       .click();
+    await expect(kPage).toHaveURL(new RegExp('/learn/attempt/' + orderAttemptId));
+    await expect(kPage.getByText('Soalan 3 daripada 3', { exact: true })).toBeVisible();
+
+    // Teacher remotely ends & releases tablet -> settles Activity 2 ended_early & flushes to PostgreSQL
+    await releaseAndUnpairKiosk(h, kiosk, classroomDeviceId);
+    classroomDeviceId = undefined;
+  } finally {
+    if (classroomDeviceId) {
+      await h
+        .call(`/api/v1/classroom/devices/${classroomDeviceId}`, { method: 'DELETE' })
+        .catch(() => undefined);
+    }
+    if (kiosk) await kiosk.close().catch(() => undefined);
   }
-  await expect(page.getByText('Semak urutan anda', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Semak', exact: true }).click();
-  await page.getByRole('button', { name: 'Teruskan', exact: true }).click();
-
-  // Step 2 Help on Question 2 -> DEMO_REVEALED + Selesai contoh
-  await expect(page.getByText('Soalan 2 daripada 3', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Minta bantuan', exact: true }).click();
-  await page.getByRole('button', { name: 'Lagi bantuan', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Semak', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Selesai contoh', exact: true }).click();
-  await page.getByRole('button', { name: 'Teruskan', exact: true }).click();
-
-  // Question 3 -> Break -> single-click Ask teacher -> Context-aware AdultHelp
-  await expect(page.getByText('Soalan 3 daripada 3', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Rehat', exact: true }).click();
-  await page.getByRole('button', { name: 'Minta bantuan guru', exact: true }).click();
-  await expect(page).toHaveURL(h.options.browserOrigin + '/learn/teacher');
-
-  const summaryCard = page.getByRole('region', { name: 'Paused learning summary' });
-  await expect(summaryCard).toContainText(alias);
-  await expect(summaryCard).toContainText('BM');
-  await expect(summaryCard).toContainText('Urutan harian · Question 3 of 3');
-  await expect(page.locator('details.adult-verify-disclosure')).not.toHaveAttribute('open', '');
-  await auditPageA11yAndLayout(h, 'adult-help-collapsed');
-
-  // Credential-free Back to learning -> exact paused question
-  await page.getByRole('button', { name: 'Back to learning', exact: true }).click();
-  await expect(page).toHaveURL(new RegExp('/learn/attempt/' + orderAttemptId));
-  await expect(page.getByText('Soalan 3 daripada 3', { exact: true })).toBeVisible();
-
-  // Verified teacher Return to learning (POST /resume) -> exact paused question
-  await page.getByRole('button', { name: 'Rehat', exact: true }).click();
-  await page.getByRole('button', { name: 'Minta bantuan guru', exact: true }).click();
-  await expect(page.locator('#adult-password')).toHaveAttribute('autocomplete', 'new-password');
-  await fillAdultVerify(h, 'a');
-  await expect(
-    page.getByRole('heading', { name: 'Continue or finish this session', exact: true }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Return to learning', exact: true }).click();
-  await expect(page).toHaveURL(new RegExp('/learn/attempt/' + orderAttemptId));
-  await expect(page.getByText('Soalan 3 daripada 3', { exact: true })).toBeVisible();
-
-  // Finish session -> closes Context with Activity 1 completed, Activity 2 ended_early, Activity 3 unstarted
-  await page.getByRole('button', { name: 'Rehat', exact: true }).click();
-  await page.getByRole('button', { name: 'Minta bantuan guru', exact: true }).click();
-  await fillAdultVerify(h, 'a');
-  await page.getByRole('button', { name: 'Finish session…', exact: true }).click();
-  await page
-    .getByRole('dialog')
-    .getByRole('button', { name: 'Finish session', exact: true })
-    .click();
-  await expect(page).toHaveURL(
-    new RegExp(`/teacher/students/${student.id}/progress\\?sessionClosed=1$`),
-  );
-
-  // Sync sealed ended-early draft so PostgreSQL has both attempts confirmed
-  await page.goto(h.options.browserOrigin + '/teacher/sync');
-  if (await page.getByRole('button', { name: 'Sync now', exact: true }).count()) {
-    await page.getByRole('button', { name: 'Sync now', exact: true }).click();
-  }
-  await expect(page.getByRole('button', { name: 'Sent (2)', exact: true })).toBeVisible();
 
   // Verify 1 / 3 = 33.3% planned-session progress and /contexts correlation
   await page.goto(h.options.browserOrigin + `/teacher/students/${student.id}/progress`);

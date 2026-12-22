@@ -61,9 +61,10 @@ addEventListener('fetch', (event) => {
   const appAsset =
     /^\/(assets|src|node_modules|@vite|@react-refresh)\//.test(url.pathname) ||
     url.pathname === '/@react-refresh';
-  const shellRoute = /^\/(?:$|login(?:\/|$)|register(?:\/|$)|teacher(?:\/|$)|learn(?:\/|$))/.test(
-    url.pathname,
-  );
+  const shellRoute =
+    /^\/(?:$|login(?:\/|$)|register(?:\/|$)|pair(?:\/|$)|teacher(?:\/|$)|learn(?:\/|$))/.test(
+      url.pathname,
+    );
   const uiImage = appAsset && url.pathname.endsWith('.png') && !url.searchParams.has('import');
   if (
     url.origin !== self.location.origin ||
