@@ -1,19 +1,18 @@
 import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { createLogger, preview } from 'vite';
-import { ConfigurationError, loadSettings, parseOptions } from './config.mjs';
+import {
+  ConfigurationError,
+  createEdgeProxyConfig,
+  loadSettings,
+  parseOptions,
+} from './config.mjs';
 
 const appRoot = fileURLToPath(new URL('../..', import.meta.url));
 try {
   const { options, owner, tls } = loadSettings(parseOptions(process.argv.slice(2)), appRoot);
   const agent = new https.Agent({ ca: tls.ca, rejectUnauthorized: true });
-  const proxy = {
-    target: options.backendOrigin,
-    agent,
-    secure: true,
-    changeOrigin: false,
-    xfwd: false,
-  };
+  const proxy = createEdgeProxyConfig({ backendOrigin: options.backendOrigin, agent });
   const logger = createLogger('silent');
   logger.error = () => process.stderr.write('Local HTTPS proxy could not reach the provider.\n');
   const server = await preview({
@@ -30,7 +29,7 @@ try {
       allowedHosts: ['localhost'],
       cors: false,
       https: { pfx: tls.pfx, passphrase: tls.passphrase },
-      proxy: { '^/api/v1(?:/|$)': proxy, '^/content(?:/|$)': proxy },
+      proxy,
     },
   });
   console.log(

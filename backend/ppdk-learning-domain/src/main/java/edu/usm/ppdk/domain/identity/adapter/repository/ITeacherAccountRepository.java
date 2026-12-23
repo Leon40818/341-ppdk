@@ -9,6 +9,7 @@ import java.util.Optional;
 public interface ITeacherAccountRepository {
     Optional<TeacherAccountEntity> findByUsername(UsernameVO username);
     Optional<TeacherAccountEntity> findById(TeacherId id);
+    void lockForPairing(TeacherId id);
     void insertSeed(TeacherAccountEntity account, Instant createdAt);
     void insertRegistered(TeacherAccountEntity account, Instant createdAt);
 }

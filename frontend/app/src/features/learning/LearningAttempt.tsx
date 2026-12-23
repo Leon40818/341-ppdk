@@ -1,17 +1,39 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { PageFrame } from '../../components/PageFrame';
 import { PauseStopGate, type PausePanel } from '../../components/PauseStopGate';
 import { Button } from '../../components/Button';
 import { Notice } from '../../components/ui';
+import type { DTO } from '../../api/types';
 import type { LocalContext } from '../../storage/database';
 import { LearningStage, LearningSupports, resolveEffectiveHelpStep } from './LearningStage';
 import { learnerCopy, resolveBundleLocale } from './learner-copy';
 import { useLearning } from './useLearning';
 import { useOnline } from '../../routes/useOnline';
 import { SoundToggle } from './useSound';
+import type { TelemetrySnapshotInput } from './useKioskTelemetry';
 
-export function LearningAttempt({ attemptId, local }: { attemptId: string; local: LocalContext }) {
-  const learning = useLearning(attemptId, local);
+export function shouldFocusRetrySave(
+  error: string,
+  errorSeq: number,
+  lastFocusedSeq: number,
+): boolean {
+  return Boolean(error) && errorSeq > lastFocusedSeq;
+}
+
+export function LearningAttempt({
+  attemptId,
+  local,
+  topChrome,
+  onAskTeacher,
+  onTelemetry,
+}: {
+  attemptId: string;
+  local: LocalContext;
+  topChrome?: ReactNode;
+  onAskTeacher?: (reason: DTO['CreateHelpRequest']['reason']) => Promise<void>;
+  onTelemetry?: (snapshot: TelemetrySnapshotInput) => void;
+}) {
+  const learning = useLearning(attemptId, local, onAskTeacher);
   const online = useOnline();
   const [panel, setPanel] = useState<PausePanel>('pause');
   const { draft, item, activity, outcome } = learning;
@@ -23,11 +45,28 @@ export function LearningAttempt({ attemptId, local }: { attemptId: string; local
   }
   const focusKey = focusTarget ? `${draft?.index ?? -1}:${focusTarget}` : undefined;
   const lastFocused = useRef<string | undefined>(undefined);
+  const retrySaveRef = useRef<HTMLButtonElement>(null);
+  const lastFocusedErrorSeq = useRef(0);
+  const saveErrorBodyId = useId();
   useEffect(() => {
+    if (learning.error) return;
     document
       .querySelector<HTMLElement>(draft?.paused ? '.pause-gate h1' : '.learner-instruction')
       ?.focus();
-  }, [draft?.index, draft?.paused]);
+  }, [draft?.index, draft?.paused, learning.error]);
+  useEffect(() => {
+    if (!learning.error) {
+      lastFocusedErrorSeq.current = 0;
+      return;
+    }
+    if (
+      shouldFocusRetrySave(learning.error, learning.errorSeq, lastFocusedErrorSeq.current) &&
+      retrySaveRef.current
+    ) {
+      retrySaveRef.current.focus();
+      lastFocusedErrorSeq.current = learning.errorSeq;
+    }
+  }, [learning.error, learning.errorSeq]);
   useEffect(() => {
     if (!focusKey) {
       lastFocused.current = undefined;
@@ -48,9 +87,59 @@ export function LearningAttempt({ attemptId, local }: { attemptId: string; local
     item && draft && outcome
       ? resolveEffectiveHelpStep(item, outcome.hinted, outcome.demonstrated, draft.helpStep)
       : 0;
+  useEffect(() => {
+    if (!onTelemetry || !draft || !item || !activity || !outcome) return;
+    let feedbackKind: DTO['LiveStageMirror']['feedbackKind'] = 'NONE';
+    if (learning.terminal) {
+      feedbackKind = outcome.demonstrated ? 'DEMO_COMPLETED' : 'CORRECT';
+    } else if (outcome.firstSubmitted) {
+      feedbackKind = 'TRY_AGAIN';
+    }
+    let blockReason: DTO['LiveStageMirror']['blockReason'] = 'NONE';
+    if (learning.block === 'budget') blockReason = 'BUDGET';
+    else if (learning.block === 'resource') blockReason = 'RESOURCE';
+
+    onTelemetry({
+      screen: draft.paused && !draft.terminal ? 'BREAK' : 'ATTEMPT',
+      contextId: local.info.contextId,
+      activityId: activity.id,
+      activityVersion: activity.version,
+      attemptId: draft.envelope.attemptId,
+      itemIndex: draft.index,
+      itemCount: activity.itemCount,
+      displaySeed: `${local.info.contextId}:${activity.id}`,
+      stage: {
+        selectedChoiceId: draft.selected ?? null,
+        orderedChoiceIds: draft.order,
+        helpStep: effectiveHelpStep,
+        hinted: outcome.hinted,
+        demonstrated: outcome.demonstrated,
+        terminal: learning.terminal,
+        feedbackKind,
+        blockReason,
+        soundEnabled: Boolean(learning.sound.enabled && learning.sound.ready),
+        paused: draft.paused,
+      },
+      planActivityStates: null,
+      resultSummary: null,
+    });
+  }, [
+    activity,
+    draft,
+    effectiveHelpStep,
+    item,
+    learning.block,
+    learning.sound.enabled,
+    learning.sound.ready,
+    learning.terminal,
+    local.info.contextId,
+    onTelemetry,
+    outcome,
+  ]);
   if (!draft || !item || !activity || !outcome)
     return (
       <PageFrame className="learner-main" lang={copy.lang}>
+        {topChrome}
         {learning.error ? (
           <section className="centered-task">
             <h1>{copy.attempt.askAdultHeading}</h1>
@@ -79,12 +168,20 @@ export function LearningAttempt({ attemptId, local }: { attemptId: string; local
           tone="warning"
           live="alert"
           action={
-            <Button learner data-retry-save onClick={learning.retry}>
+            <Button
+              ref={retrySaveRef}
+              learner
+              data-retry-save
+              disabled={learning.busy}
+              pending={learning.busy}
+              aria-describedby={saveErrorBodyId}
+              onClick={learning.retry}
+            >
               {copy.attempt.retrySave}
             </Button>
           }
         >
-          {copy.attempt.saveErrorBody}
+          <span id={saveErrorBodyId}>{copy.attempt.saveErrorBody}</span>
         </Notice>
       )}
       {learning.audioError && (
@@ -120,6 +217,7 @@ export function LearningAttempt({ attemptId, local }: { attemptId: string; local
       className={`learner-main ${item.type === 'ORDER_STEPS' ? 'ordering-attempt' : ''}`}
       lang={copy.lang}
     >
+      {topChrome}
       <div className="learner-top">
         <div>
           <p className="learner-activity-title">{activity.title}</p>

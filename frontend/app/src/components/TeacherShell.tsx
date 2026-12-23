@@ -11,6 +11,8 @@ export function TeacherShell({
   displayName,
   logoutDisabled = false,
   logoutPending = false,
+  classroomHelpCount = 0,
+  alertBanner,
 }: {
   children: ReactNode;
   active?: string;
@@ -20,11 +22,14 @@ export function TeacherShell({
   displayName?: string;
   logoutDisabled?: boolean;
   logoutPending?: boolean;
+  classroomHelpCount?: number;
+  alertBanner?: ReactNode;
 }) {
   const links = [
-    { label: 'Students', href: '/teacher/students' },
-    { label: 'Activities', href: '/teacher/activities' },
-    { label: 'Sync', href: '/teacher/sync' },
+    { label: 'Students', href: '/teacher/students', badgeCount: 0 },
+    { label: 'Classroom', href: '/teacher/classroom', badgeCount: classroomHelpCount },
+    { label: 'Activities', href: '/teacher/activities', badgeCount: 0 },
+    { label: 'Sync', href: '/teacher/sync', badgeCount: 0 },
   ];
   const teacherLabel = displayName?.trim() || username?.trim() || 'Teacher';
   return (
@@ -44,6 +49,14 @@ export function TeacherShell({
               aria-current={active === link.label ? 'page' : undefined}
             >
               {link.label}
+              {link.badgeCount > 0 && (
+                <span
+                  className="nav-help-badge"
+                  aria-label={`${link.badgeCount} open help ${link.badgeCount === 1 ? 'request' : 'requests'}`}
+                >
+                  {link.badgeCount}
+                </span>
+              )}
             </a>
           ))}
         </nav>
@@ -94,6 +107,7 @@ export function TeacherShell({
           </Popover>
         </div>
       </header>
+      {alertBanner}
       <PageFrame id="main" className="teacher-main">
         {children}
       </PageFrame>

@@ -1,13 +1,55 @@
 import { createStudent, setPlan, signOut } from './teacher.mjs';
 import { guardedRoute, evidenceFingerprint } from '../live-harness.mjs';
 
-export async function prepareHandover(
+export async function pairAndDispatchKiosk(
   h,
-  { corruptResource = true, loseActivationAck = false } = {},
+  { corruptResource = true, loseActivationAck = false, tabletLabel = 'Live Tablet' } = {},
 ) {
-  const { page, expect, result } = h;
-  h.step('real_resources_readiness_and_handover');
-  await page.getByRole('link', { name: 'Prepare learning', exact: true }).click();
+  const { page: teacherPage, expect, result } = h;
+  h.step('real_kiosk_pair_resources_and_dispatch');
+
+  // Ensure leftover test tablets never hit the 10-device cap
+  const existing = await h.call('/api/v1/classroom/devices');
+  if (existing.status === 200 && existing.body.devices.length >= 9) {
+    for (const d of existing.body.devices) {
+      await h.call(`/api/v1/classroom/devices/${d.classroomDeviceId}`, { method: 'DELETE' });
+    }
+  }
+
+  // 1. Pair isolated Kiosk BrowserContext via Classroom QR URL
+  await teacherPage.goto(h.options.browserOrigin + '/teacher/classroom');
+  await teacherPage.getByRole('button', { name: 'Pair a tablet', exact: true }).first().click();
+  const pairDialog = teacherPage.getByRole('dialog', { name: 'Pair a student tablet' });
+  await expect(pairDialog.locator('.classroom-pair-url')).toBeVisible();
+  const pairUrl = (await pairDialog.locator('.classroom-pair-url').innerText()).trim();
+
+  const kiosk = await h.openKioskContext();
+  await kiosk.page.goto(pairUrl);
+  await kiosk.page.getByLabel('Tablet name (optional)', { exact: true }).fill(tabletLabel);
+  await kiosk.page.getByRole('button', { name: 'Pair this tablet', exact: true }).click();
+  await expect(kiosk.page).toHaveURL(h.options.browserOrigin + '/learn');
+  await expect(
+    kiosk.page.getByRole('heading', {
+      name: `${tabletLabel} · Ready for your teacher`,
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(pairDialog.getByText('Tablet paired!', { exact: true })).toBeVisible({
+    timeout: 4000,
+  });
+  await pairDialog.getByRole('button', { name: 'Done', exact: true }).click();
+
+  const kioskSessionInitial = await kiosk.call('/api/v1/auth/session');
+  const classroomDeviceId = kioskSessionInitial.body.classroomDeviceId;
+  h.check(
+    'Paired Kiosk holds least-privilege KIOSK session',
+    kioskSessionInitial.status === 200 &&
+      kioskSessionInitial.body.mode === 'KIOSK' &&
+      Boolean(classroomDeviceId),
+  );
+  result.synthetic.classroomDeviceId = classroomDeviceId;
+
+  // Optional resource-corruption & activation-ACK fault injection on Kiosk context
   const resource = new URL('/content/object-recognition/v1/bag-c1.svg', h.options.browserOrigin)
     .href;
   let corrupted = 0;
@@ -19,150 +61,209 @@ export async function prepareHandover(
       body: '<svg xmlns="http://www.w3.org/2000/svg"/>',
     });
   };
-  if (corruptResource) await page.context().route(resource, corrupt);
-  const [prepared] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === '/api/v1/learning-contexts' &&
-        response.request().method() === 'POST',
+  if (corruptResource) await kiosk.context.route(resource, corrupt);
+
+  let discarded = false;
+  let activateRouteUrl = '';
+  const loseAck = guardedRoute(h, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    h.check('Provider committed Kiosk activation before ACK loss', response.status() === 200);
+    discarded = true;
+    await route.abort('failed');
+  });
+  if (loseActivationAck) {
+    activateRouteUrl = h.options.browserOrigin + '/api/v1/kiosk/contexts/*/activate';
+    await kiosk.context.route(activateRouteUrl, loseAck);
+  }
+
+  // 2. Teacher dispatches student from StudentProfile -> Assign to tablet
+  await teacherPage.goto(
+    h.options.browserOrigin + '/teacher/students/' + result.synthetic.studentId,
+  );
+  await teacherPage.getByRole('button', { name: 'Assign to tablet', exact: true }).click();
+  const assignDialog = teacherPage.getByRole('dialog');
+  await expect(assignDialog).toBeVisible();
+  await expect(assignDialog.locator('select').first()).toBeEnabled({ timeout: 5000 });
+  await assignDialog
+    .getByLabel(`Tablet for ${result.synthetic.studentAlias}`, { exact: true })
+    .selectOption(classroomDeviceId);
+  const [assignedRes] = await Promise.all([
+    teacherPage.waitForResponse(
+      (r) =>
+        r.request().method() === 'POST' &&
+        new URL(r.url()).pathname === `/api/v1/classroom/devices/${classroomDeviceId}/assign`,
     ),
-    page.getByRole('button', { name: 'Prepare learning', exact: true }).click(),
+    assignDialog.getByRole('button', { name: 'Send to tablet', exact: true }).click(),
   ]);
-  const info = await prepared.json();
+  const assignBody = await assignedRes.json();
+  const info = assignBody.context;
   h.check(
-    'Real provider prepared a stable Context',
-    prepared.status() === 201 && info.contextId && info.status === 'PREPARED',
+    'Real provider prepared a stable Classroom Context',
+    assignedRes.status() === 201 && info.contextId && info.status === 'PREPARED',
   );
   result.synthetic.contextId = info.contextId;
+
   if (corruptResource) {
-    await expect(page.getByText('Not ready yet', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Retry checks', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Start learning', exact: true })).toHaveCount(0);
+    await expect(
+      kiosk.page.getByRole('heading', { name: 'Ask your teacher for help', exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(
+      kiosk.page.getByRole('button', { name: 'Check again', exact: true }),
+    ).toBeVisible();
+    await expect(
+      kiosk.page.getByRole('heading', { name: 'Your activities', exact: true }),
+    ).toHaveCount(0);
     h.check(
-      'Observed consumer-injected corrupt bytes block readiness',
+      'Observed consumer-injected corrupt bytes block Kiosk readiness',
       corrupted > 0,
       'Browser fault injection only; provider resource is separately verified valid.',
     );
-    await page.context().unroute(resource, corrupt);
-    await page.getByRole('button', { name: 'Retry checks', exact: true }).click();
+    await kiosk.context.unroute(resource, corrupt);
+    await kiosk.page.getByRole('button', { name: 'Check again', exact: true }).click();
   }
-  await expect(page.getByRole('button', { name: 'Start learning', exact: true })).toBeEnabled();
-  const bundle = await h.call('/api/v1/learning-contexts/' + info.contextId + '/bundle');
+
+  if (loseActivationAck) {
+    await expect(
+      kiosk.page.getByRole('heading', { name: 'Ask your teacher for help', exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    h.check('Actual committed Kiosk activation acknowledgement was discarded', discarded);
+    await kiosk.context.unroute(activateRouteUrl, loseAck);
+    await kiosk.page.getByRole('button', { name: 'Check again', exact: true }).click();
+  }
+
+  await expect(
+    kiosk.page.getByRole('heading', { name: /^(Your activities|Aktiviti anda)$/ }),
+  ).toBeVisible({ timeout: 15000 });
+
+  const session = await kiosk.call('/api/v1/auth/session');
+  h.check(
+    'Real Kiosk activation binds the tablet to the dispatched Context',
+    session.status === 200 &&
+      session.body.mode === 'KIOSK' &&
+      session.body.contextId === info.contextId,
+  );
+  const denied = await kiosk.call('/api/v1/students');
+  h.check('Real Kiosk cannot use teacher student list', denied.status === 403);
+  const bundle = await kiosk.call('/api/v1/learning-contexts/' + info.contextId + '/bundle');
   h.check(
     'Bundle read uses the original frozen Context',
     bundle.status === 200 && bundle.body.contextId === info.contextId,
   );
-  const activatePath = '/api/v1/learning-contexts/' + info.contextId + '/activate';
-  let discarded = false;
-  const loseAck = guardedRoute(h, async (route) => {
-    const response = await route.fetch();
-    h.check('Provider committed activation before ACK loss', response.status() === 200);
-    discarded = true;
-    await route.abort('failed');
-  });
-  if (loseActivationAck)
-    await page.context().route(h.options.browserOrigin + activatePath, loseAck);
-  await page.getByRole('button', { name: 'Start learning', exact: true }).click();
-  if (loseActivationAck) {
-    await expect(
-      page.getByRole('button', { name: 'Check session status', exact: true }),
-    ).toBeVisible();
-    h.check('Actual committed activation acknowledgement was discarded', discarded);
-    await page.context().unroute(h.options.browserOrigin + activatePath, loseAck);
-    await page.getByRole('button', { name: 'Check session status', exact: true }).click();
-  }
-  await expect(page.getByRole('heading', { name: 'Your activities', exact: true })).toBeVisible();
-  const session = await h.call('/api/v1/auth/session');
-  h.check(
-    'Real activation downgrades to the same bound learner Context',
-    session.status === 200 &&
-      session.body.mode === 'LEARNER' &&
-      session.body.contextId === info.contextId,
-  );
-  const denied = await h.call('/api/v1/students');
-  h.check('Real learner cannot use teacher student list', denied.status === 403);
-  return bundle.body;
+
+  await assignDialog.getByRole('button', { name: 'Done', exact: true }).click();
+  return { bundle: bundle.body, kiosk, classroomDeviceId, contextId: info.contextId };
 }
 
-async function beginPractice(h, activity) {
+export async function releaseAndUnpairKiosk(h, kiosk, classroomDeviceId, { force = false } = {}) {
+  h.step('ui_release_kiosk_context_and_verify_closed');
+  await h.page.goto(h.options.browserOrigin + '/teacher/classroom');
+  const card = h.page.getByTestId(`classroom-device-card-${classroomDeviceId}`);
+  await h.expect(card).toBeVisible();
+  if (force) {
+    await h.call(`/api/v1/classroom/devices/${classroomDeviceId}/release`, {
+      method: 'POST',
+      body: { force: true },
+    });
+  } else {
+    await card.getByRole('button', { name: 'End & release', exact: true }).click();
+    await h
+      .expect(kiosk.page.getByRole('heading', { name: /Ready for your teacher$/ }))
+      .toBeVisible({ timeout: 12000 });
+  }
+  const closed = await h.call('/api/v1/learning-contexts/' + h.result.synthetic.contextId);
+  h.check(
+    'Known Context is actually CLOSED on the provider after Classroom release',
+    closed.status === 200 && closed.body.status === 'CLOSED',
+  );
+  await h
+    .call(`/api/v1/classroom/devices/${classroomDeviceId}`, { method: 'DELETE' })
+    .catch(() => undefined);
+}
+
+async function beginPractice(h, page, activity) {
   h.step('actual_ui_engine_' + activity.type);
-  const startButton = h.page.getByRole('button', {
+  const startButton = page.getByRole('button', {
     name: /^(Start activity|Next activity)$/,
   });
   await startButton.first().click();
-  await h.expect(h.page).toHaveURL(/\/learn\/attempt\//);
-  await h.expect(h.page.getByText('Saved on this device', { exact: true })).toBeVisible();
-  return new URL(h.page.url()).pathname.split('/').at(-1);
+  await h.expect(page).toHaveURL(/\/learn\/attempt\//);
+  await h.expect(page.getByText('Saved on this device', { exact: true })).toBeVisible();
+  return new URL(page.url()).pathname.split('/').at(-1);
 }
 
-async function advanceItem(h, isLast) {
+async function advanceItem(h, page, isLast) {
   const label = isLast ? 'Finish activity' : 'Continue';
-  const next = h.page.getByRole('button', { name: label, exact: true });
+  const next = page.getByRole('button', { name: label, exact: true });
   await h.expect(next).toBeEnabled();
   await next.click();
 }
 
-async function selectAnswer(h, item, id) {
+async function selectAnswer(page, item, id) {
   const label = item.choices.find((choice) => choice.id === id).label;
-  await h.page.getByRole('button', { name: label, exact: true }).click();
+  await page.getByRole('button', { name: label, exact: true }).click();
 }
 
-async function finishPractice(h, id, title, confirmed = true) {
-  await h.expect(h.page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+async function finishPractice(h, page, id, title, confirmed = true) {
+  await h.expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
   if (confirmed) {
-    await h.expect(h.page.getByText('Confirmed with service', { exact: true })).toBeVisible();
+    await h.expect(page.getByText('Confirmed with service', { exact: true })).toBeVisible();
   } else {
-    await h.expect(h.page.getByText('Saved on this device', { exact: true })).toBeVisible();
+    await h.expect(page.getByText('Saved on this device', { exact: true })).toBeVisible();
   }
   h.result.synthetic.attemptIds ??= [];
   h.result.synthetic.attemptIds.push(id);
 }
 
-export async function completedSelect(h, activity, confirmed = true) {
-  const id = await beginPractice(h, activity);
+export async function completedSelect(h, activity, confirmed = true, targetPage = h.page) {
+  const id = await beginPractice(h, targetPage, activity);
   for (const [index, item] of activity.items.entries()) {
     if (index === 1) {
       await selectAnswer(
-        h,
+        targetPage,
         item,
         item.choices.find((choice) => choice.id !== item.correctChoiceId).id,
       );
-      await h.expect(h.page.getByText('Try again', { exact: true })).toBeVisible();
+      await h.expect(targetPage.getByText('Try again', { exact: true })).toBeVisible();
     }
-    if (index === 2) await h.page.getByRole('button', { name: 'Help', exact: true }).click();
-    await selectAnswer(h, item, item.correctChoiceId);
-    await advanceItem(h, index === activity.items.length - 1);
+    if (index === 2) await targetPage.getByRole('button', { name: 'Help', exact: true }).click();
+    await selectAnswer(targetPage, item, item.correctChoiceId);
+    await advanceItem(h, targetPage, index === activity.items.length - 1);
   }
-  await finishPractice(h, id, 'Activity completed', confirmed);
+  await finishPractice(h, targetPage, id, 'Activity completed', confirmed);
 }
 
-async function orderWithDemoAndSkip(h, activity) {
-  const id = await beginPractice(h, activity);
+async function orderWithDemoAndSkip(h, targetPage, activity) {
+  const id = await beginPractice(h, targetPage, activity);
   const first = activity.items[0];
   for (const cardId of first.correctOrder) {
     const card = first.cards.find((candidate) => candidate.id === cardId);
-    await h.page
+    await targetPage
       .getByRole('button', { name: `Add ${card.label} to the next step`, exact: true })
       .click();
   }
-  await h.page.getByRole('button', { name: 'Check', exact: true }).click();
-  await advanceItem(h, false);
-  await h.page.getByRole('button', { name: 'Help', exact: true }).click();
-  await h.page.getByRole('button', { name: 'More help', exact: true }).click();
-  await h.page.getByRole('button', { name: 'Done with example', exact: true }).click();
-  await advanceItem(h, false);
-  await h.page.getByRole('button', { name: 'Skip this question', exact: true }).click();
-  await finishPractice(h, id, 'Finished with skips');
+  await targetPage.getByRole('button', { name: 'Check', exact: true }).click();
+  await advanceItem(h, targetPage, false);
+  await targetPage.getByRole('button', { name: 'Help', exact: true }).click();
+  await targetPage.getByRole('button', { name: 'More help', exact: true }).click();
+  await targetPage.getByRole('button', { name: 'Done with example', exact: true }).click();
+  await advanceItem(h, targetPage, false);
+  await targetPage.getByRole('button', { name: 'Skip this question', exact: true }).click();
+  await finishPractice(h, targetPage, id, 'Finished with skips');
 }
 
-async function stoppedSelect(h, activity) {
-  const id = await beginPractice(h, activity);
+async function stoppedSelect(h, targetPage, activity) {
+  const id = await beginPractice(h, targetPage, activity);
   const item = activity.items[0];
-  await selectAnswer(h, item, item.choices.find((choice) => choice.id !== item.correctChoiceId).id);
-  await h.page.getByRole('button', { name: 'Break', exact: true }).click();
-  await h.page.getByRole('button', { name: 'Stop this activity', exact: true }).click();
-  await h.page.getByRole('button', { name: 'Stop activity', exact: true }).click();
-  await finishPractice(h, id, 'Activity stopped');
+  await selectAnswer(
+    targetPage,
+    item,
+    item.choices.find((choice) => choice.id !== item.correctChoiceId).id,
+  );
+  await targetPage.getByRole('button', { name: 'Break', exact: true }).click();
+  await targetPage.getByRole('button', { name: 'Stop this activity', exact: true }).click();
+  await targetPage.getByRole('button', { name: 'Stop activity', exact: true }).click();
+  await finishPractice(h, targetPage, id, 'Activity stopped');
 }
 
 export async function inspectReport(h) {
@@ -248,94 +349,46 @@ export async function inspectReport(h) {
   await expect(page.getByText('Confirmed', { exact: true }).first()).toBeVisible();
 }
 
-export async function verifyTeacherInAdultHelp(h, user = 'a') {
-  const fs = await import('node:fs');
-  const path = await import('node:path');
-  h.step('adult_help_verify_teacher_' + user);
-  const ask = h.page.getByRole('button', { name: /^Ask teacher(?: to finish)?$/ });
-  if (await ask.count()) {
-    await ask.first().click();
-    await h.expect(h.page).toHaveURL(/\/learn\/teacher$/);
-  }
-  const disclosure = h.page.locator('details.adult-verify-disclosure');
-  if ((await disclosure.count()) && (await disclosure.getAttribute('open')) === null) {
-    await disclosure
-      .locator('summary', { hasText: 'Verify as teacher to end session or manage settings' })
-      .click();
-  }
-  await h.page.getByLabel('Username', { exact: true }).fill(`demo-${user}`);
-  const control = h.page.getByLabel('Password', { exact: true });
-  await control.waitFor({ state: 'visible' });
-  let password = JSON.parse(
-    fs.readFileSync(
-      path.join(h.options.backendRoot, '.verification/service/credentials.json'),
-      'utf8',
-    ),
-  )[`PPDK_DEMO_PASSWORD_${user.toUpperCase()}`];
-  if (typeof password !== 'string' || !password) throw new Error('Private input unavailable.');
-  try {
-    await control.fill(password);
-  } finally {
-    password = undefined;
-  }
-  await h.page.getByRole('button', { name: 'Verify teacher', exact: true }).click();
-  await h
-    .expect(h.page.getByRole('heading', { name: 'Continue or finish this session', exact: true }))
-    .toBeVisible();
-}
-
-export async function closeFromAdultHelp(h, loseAck = false) {
-  h.step('ui_close_original_known_context');
-  const closeUrl =
-    h.options.browserOrigin +
-    '/api/v1/learning-contexts/' +
-    h.result.synthetic.contextId +
-    '/close';
-  const discard = guardedRoute(h, async (route) => {
-    const response = await route.fetch();
-    h.check('Real provider closed Context before losing ACK', response.status() === 200);
-    await route.abort('failed');
-  });
-  if (loseAck) await h.page.context().route(closeUrl, discard);
-  await h.page.getByRole('button', { name: 'Finish session…', exact: true }).click();
-  await h.page
-    .getByRole('dialog')
-    .getByRole('button', { name: 'Finish session', exact: true })
-    .click();
-  if (loseAck) {
-    await h
-      .expect(h.page.getByRole('heading', { name: 'Session closure not confirmed', exact: true }))
-      .toBeVisible();
-    await h.page.context().unroute(closeUrl, discard);
-    await h.page.getByRole('button', { name: 'Check closure status', exact: true }).click();
-  }
-  await h.expect(h.page).toHaveURL(/\/progress\?sessionClosed=1$/);
-  const closed = await h.call('/api/v1/learning-contexts/' + h.result.synthetic.contextId);
-  h.check(
-    'Known Context is actually CLOSED on the provider',
-    closed.status === 200 && closed.body.status === 'CLOSED',
-  );
-}
-
 export async function run(h) {
   await h.login();
   await createStudent(h, 'engines');
   await setPlan(h);
-  const bundle = await prepareHandover(h);
-  await completedSelect(
-    h,
-    bundle.activities.find((activity) => activity.id === 'object-recognition'),
-  );
-  await orderWithDemoAndSkip(
-    h,
-    bundle.activities.find((activity) => activity.id === 'daily-sequences'),
-  );
-  await stoppedSelect(
-    h,
-    bundle.activities.find((activity) => activity.id === 'quantity-one-five'),
-  );
-  await verifyTeacherInAdultHelp(h);
-  await closeFromAdultHelp(h);
+  let kiosk;
+  let classroomDeviceId;
+  try {
+    const dispatched = await pairAndDispatchKiosk(h, {
+      corruptResource: true,
+      tabletLabel: 'Engines Tablet',
+    });
+    kiosk = dispatched.kiosk;
+    classroomDeviceId = dispatched.classroomDeviceId;
+    const { bundle } = dispatched;
+    await completedSelect(
+      h,
+      bundle.activities.find((activity) => activity.id === 'object-recognition'),
+      true,
+      kiosk.page,
+    );
+    await orderWithDemoAndSkip(
+      h,
+      kiosk.page,
+      bundle.activities.find((activity) => activity.id === 'daily-sequences'),
+    );
+    await stoppedSelect(
+      h,
+      kiosk.page,
+      bundle.activities.find((activity) => activity.id === 'quantity-one-five'),
+    );
+    await releaseAndUnpairKiosk(h, kiosk, classroomDeviceId);
+    classroomDeviceId = undefined;
+  } finally {
+    if (classroomDeviceId) {
+      await h
+        .call(`/api/v1/classroom/devices/${classroomDeviceId}`, { method: 'DELETE' })
+        .catch(() => undefined);
+    }
+    if (kiosk) await kiosk.close().catch(() => undefined);
+  }
   await inspectReport(h);
   await signOut(h);
 }

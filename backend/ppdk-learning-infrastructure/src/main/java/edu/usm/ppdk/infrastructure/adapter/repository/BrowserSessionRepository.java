@@ -6,7 +6,7 @@ import edu.usm.ppdk.domain.identity.model.valobj.SessionModeVO;
 import edu.usm.ppdk.infrastructure.dao.IIdentityDao;
 import edu.usm.ppdk.infrastructure.dao.RepositoryCalls;
 import edu.usm.ppdk.infrastructure.dao.po.BrowserSessionPO;
-import edu.usm.ppdk.types.common.ContextId;
+import edu.usm.ppdk.types.common.ClassroomDeviceId;
 import edu.usm.ppdk.types.common.TeacherId;
 import java.time.Instant;
 import java.util.Optional;
@@ -19,35 +19,58 @@ public final class BrowserSessionRepository implements IBrowserSessionRepository
     public Optional<BrowserSessionAggregate> findByCredentialHash(String hash) {
         return Optional.ofNullable(RepositoryCalls.run(() -> dao.findSession(hash))).map(this::domain);
     }
+
     public Optional<BrowserSessionAggregate> findByCredentialHashForUpdate(String hash) {
         return Optional.ofNullable(RepositoryCalls.run(() -> dao.lockSession(hash))).map(this::domain);
     }
-    public void insert(BrowserSessionAggregate session) { RepositoryCalls.run(() -> dao.insertSession(po(session))); }
+
+    public void insert(BrowserSessionAggregate session) {
+        RepositoryCalls.run(() -> dao.insertSession(po(session)));
+    }
+
     public void update(BrowserSessionAggregate session) {
         if (RepositoryCalls.run(() -> dao.updateSession(po(session))) != 1) {
             throw new IllegalStateException("Locked session disappeared");
         }
     }
+
     public void touchIfStale(UUID id, Instant lastSeenAt, Instant staleBefore) {
         RepositoryCalls.run(() -> dao.touchSessionIfStale(id.toString(), lastSeenAt, staleBefore));
     }
-    public int revokeActiveLearnerSessions(ContextId contextId, Instant revokedAt) {
-        return RepositoryCalls.run(() -> dao.revokeActiveLearnerSessions(contextId.value().toString(), revokedAt));
+
+    public int revokeActiveKioskSessions(ClassroomDeviceId kioskDeviceId, Instant revokedAt) {
+        return RepositoryCalls.run(() -> dao.revokeActiveKioskSessions(kioskDeviceId.value().toString(), revokedAt));
     }
+
     public int deleteExpiredOrRevokedBefore(Instant now, Instant cutoff, int limit) {
         return RepositoryCalls.run(() -> dao.deleteExpiredOrRevokedSessions(now, cutoff, limit));
     }
 
     private BrowserSessionAggregate domain(BrowserSessionPO p) {
-        return new BrowserSessionAggregate(UUID.fromString(p.id()), p.credentialHash(), SessionModeVO.valueOf(p.mode()),
+        return new BrowserSessionAggregate(
+                UUID.fromString(p.id()),
+                p.credentialHash(),
+                SessionModeVO.valueOf(p.mode()),
                 p.teacherId() == null ? null : new TeacherId(UUID.fromString(p.teacherId())),
-                p.contextId() == null ? null : new ContextId(UUID.fromString(p.contextId())), p.csrfSecret(),
-                p.createdAt(), p.lastSeenAt(), p.expiresAt(), p.revokedAt());
+                p.kioskDeviceId() == null ? null : new ClassroomDeviceId(UUID.fromString(p.kioskDeviceId())),
+                p.csrfSecret(),
+                p.createdAt(),
+                p.lastSeenAt(),
+                p.expiresAt(),
+                p.revokedAt());
     }
+
     private BrowserSessionPO po(BrowserSessionAggregate s) {
-        return new BrowserSessionPO(s.id().toString(), s.credentialHash(), s.mode().name(),
+        return new BrowserSessionPO(
+                s.id().toString(),
+                s.credentialHash(),
+                s.mode().name(),
                 s.teacherId() == null ? null : s.teacherId().value().toString(),
-                s.contextId() == null ? null : s.contextId().value().toString(), s.csrfSecret(),
-                s.createdAt(), s.lastSeenAt(), s.expiresAt(), s.revokedAt());
+                s.kioskDeviceId() == null ? null : s.kioskDeviceId().value().toString(),
+                s.csrfSecret(),
+                s.createdAt(),
+                s.lastSeenAt(),
+                s.expiresAt(),
+                s.revokedAt());
     }
 }

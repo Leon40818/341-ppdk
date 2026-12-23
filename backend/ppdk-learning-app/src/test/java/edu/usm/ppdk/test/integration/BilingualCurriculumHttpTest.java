@@ -130,15 +130,24 @@ class BilingualCurriculumHttpTest {
         assertCode(422, "VALIDATION_FAILED", teacher.send("PUT", "/students/" + studentId + "/plan",
                 "{\"entries\":[{\"activityId\":\"asas-komunikasi-ms\",\"activityVersion\":1}]}", "\"0\"", true));
 
-        // Assign canonical pack object-recognition@1 and prepare context -> frozen bundle is localized in BM!
-        var plan = body(teacher.send("PUT", "/students/" + studentId + "/plan",
+        // Assign canonical pack object-recognition@1 via Classroom v2 Kiosk dispatch -> frozen bundle is localized in BM!
+        body(teacher.send("PUT", "/students/" + studentId + "/plan",
                 "{\"entries\":[{\"activityId\":\"object-recognition\",\"activityVersion\":1}]}", "\"0\"", true));
         String contextId = UUID.randomUUID().toString(), deviceId = UUID.randomUUID().toString();
-        var prep = teacher.send("POST", "/learning-contexts", json.writeValueAsString(Map.of(
-                "contextId", contextId, "studentId", studentId, "planRevisionId", plan.get("revisionId"),
-                "expectedProfileVersion", 1, "deviceId", deviceId)), null, true);
+        var tokenResp = teacher.send("POST", "/classroom/pairing-tokens", "{\"suggestedLabel\":\"Tablet BM\"}", null, true);
+        assertEquals(201, tokenResp.statusCode(), tokenResp.body());
+        var learner = new State();
+        learner.csrf = (String) body(learner.send("GET", "/auth/csrf", null, null, false)).get("token");
+        var pairResp = learner.send("POST", "/kiosk/pair", json.writeValueAsString(Map.of(
+                "code", body(tokenResp).get("shortCode"), "deviceId", deviceId)), null, true);
+        assertEquals(200, pairResp.statusCode(), pairResp.body());
+        learner.csrf = (String) body(learner.send("GET", "/auth/csrf", null, null, false)).get("token");
+        String classroomDeviceId = (String) body(pairResp).get("classroomDeviceId");
+
+        var prep = teacher.send("POST", "/classroom/devices/" + classroomDeviceId + "/assign", json.writeValueAsString(Map.of(
+                "studentId", studentId, "contextId", contextId)), null, true);
         assertEquals(201, prep.statusCode(), prep.body());
-        String digest = (String) body(prep).get("bundleDigest");
+        String digest = (String) ((Map<?, ?>) body(prep).get("context")).get("bundleDigest");
 
         var bundleResp = teacher.send("GET", "/learning-contexts/" + contextId + "/bundle", null, null, false);
         assertEquals(200, bundleResp.statusCode());
@@ -149,11 +158,9 @@ class BilingualCurriculumHttpTest {
         assertEquals("Objek harian", frozenAct.get("title"));
         assertTrue(((String) ((Map<?, ?>) ((List<?>) frozenAct.get("items")).getFirst()).get("instructionAudioUrl")).endsWith("-ms.wav"));
 
-        // Activate and submit golden attempt (isomorphic item/choice IDs work seamlessly in BM!)
-        var learner = login();
-        assertEquals(200, learner.send("POST", "/learning-contexts/" + contextId + "/activate",
+        // Activate on Kiosk and submit golden attempt (isomorphic item/choice IDs work seamlessly in BM!)
+        assertEquals(200, learner.send("POST", "/kiosk/contexts/" + contextId + "/activate",
                 json.writeValueAsString(Map.of("bundleDigest", digest)), null, true).statusCode());
-        learner.csrf = (String) body(learner.send("GET", "/auth/csrf", null, null, false)).get("token");
         Map<String, Object> golden;
         try (var in = getClass().getClassLoader().getResourceAsStream("evidence-fixtures/golden-attempts.json")) {
             var gold = (Map<?, ?>) ((List<?>) json.readValue(in, Map.class).get("cases")).get(1);
@@ -176,7 +183,7 @@ class BilingualCurriculumHttpTest {
         assertEquals("completed", slot.get("status"));
 
         // Verify legacy 4-key CLOSED bundle_json row reads cleanly via HTTP with language="en"
-        assertEquals(200, teacher.send("POST", "/learning-contexts/" + contextId + "/close", null, null, true).statusCode());
+        assertEquals(200, teacher.send("POST", "/classroom/devices/" + classroomDeviceId + "/release", "{\"force\":true}", null, true).statusCode());
         @SuppressWarnings("unchecked") Map<String, Object> legacyMap = (Map<String, Object>) canonical(json.readValue(bundleResp.body(), Map.class));
         @SuppressWarnings("unchecked") Map<String, Object> legacySettings = new TreeMap<>((Map<String, Object>) legacyMap.get("settings"));
         legacySettings.remove("language");

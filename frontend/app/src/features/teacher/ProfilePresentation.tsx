@@ -9,11 +9,13 @@ export function ProfilePanels({
   studentId,
   data,
   onEdit,
+  onAssignTablet,
 }: {
   student: Student;
   studentId: string;
   data: ProfileData;
   onEdit: () => void;
+  onAssignTablet?: () => void;
 }) {
   return (
     <div className="profile-panels profile-columns">
@@ -66,9 +68,13 @@ export function ProfilePanels({
         )}
         {!student.archived && data.plan.entries.length > 0 && (
           <div className="actions">
-            <a className="button primary" href={`/teacher/students/${studentId}/handoff`}>
-              Prepare learning
-            </a>
+            {onAssignTablet ? (
+              <Button onClick={onAssignTablet}>Assign to tablet</Button>
+            ) : (
+              <a className="button primary" href="/teacher/classroom">
+                Assign in Classroom
+              </a>
+            )}
           </div>
         )}
       </Panel>

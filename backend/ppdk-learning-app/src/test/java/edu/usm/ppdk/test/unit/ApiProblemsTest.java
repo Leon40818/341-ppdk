@@ -65,4 +65,32 @@ class ApiProblemsTest {
         assertEquals(409, res409.getStatus());
         assertTrue(res409.getContentAsString().contains("\"USERNAME_TAKEN\""));
     }
+
+    @Test void classroomErrorCodesAndExtensionsMapToAdoptedProblemResponses() throws Exception {
+        var problems = new ApiProblems();
+
+        var pair401Req = new MockHttpServletRequest("POST", "/api/v1/kiosk/pair");
+        var pair401Res = new MockHttpServletResponse();
+        problems.write(pair401Req, pair401Res, new BusinessException("PAIRING_TOKEN_INVALID", "Pairing code is invalid, expired, or already used"));
+        assertEquals(401, pair401Res.getStatus());
+        assertTrue(pair401Res.getContentAsString().contains("\"PAIRING_TOKEN_INVALID\""));
+        assertFalse(pair401Res.getContentAsString().contains("\"extensions\""));
+
+        for (String code : java.util.List.of("DEVICE_LIMIT_REACHED", "DEVICE_BUSY", "EMPTY_LEARNING_PLAN")) {
+            var req = new MockHttpServletRequest("POST", "/api/v1/classroom/devices");
+            var res = new MockHttpServletResponse();
+            problems.write(req, res, new BusinessException(code, "Classroom domain conflict: " + code));
+            assertEquals(409, res.getStatus(), "Expected 409 for " + code);
+            assertTrue(res.getContentAsString().contains("\"" + code + "\""));
+        }
+
+        var extReq = new MockHttpServletRequest("POST", "/api/v1/classroom/devices/00000000-0000-4000-8000-000000000001/assign");
+        var extRes = new MockHttpServletResponse();
+        problems.write(extReq, extRes, BusinessException.withExtensions("ACTIVE_CONTEXT_EXISTS",
+                "Student already has an active session on Tablet 2",
+                java.util.Map.of("activeDeviceLabel", "Tablet 2")));
+        assertEquals(409, extRes.getStatus());
+        assertTrue(extRes.getContentAsString().contains("\"ACTIVE_CONTEXT_EXISTS\""));
+        assertTrue(extRes.getContentAsString().contains("\"extensions\":{\"activeDeviceLabel\":\"Tablet 2\"}"));
+    }
 }

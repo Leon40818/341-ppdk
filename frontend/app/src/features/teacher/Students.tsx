@@ -11,6 +11,8 @@ import { localeBadge, localeLabel } from '../shared/ActivityPresentation';
 import { rememberStudents } from '../shared/student-cache';
 import { StudentEditor } from './StudentEditor';
 import { ActivitySelection, PlanSummary } from './PlanEditor';
+import { AssignTabletsDialog } from '../classroom/AssignTabletsDialog';
+import { useOptionalClassroomEvents } from '../classroom/ClassroomEventContext';
 
 export type StudentSortBy = 'createdAt' | 'alias' | 'lastActivityAt';
 export type StudentSortDir = 'asc' | 'desc';
@@ -494,10 +496,12 @@ export function BatchActivities({
   const recipients = (rows ?? data.data?.rows ?? []).filter(
     (row) => !removedIds.has(row.student.id),
   );
+  const classroom = useOptionalClassroomEvents();
   const [entries, setEntries] = useState<DTO['PlanEntry'][]>([]);
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [dispatching, setDispatching] = useState(false);
   const destination = useRef<NavigationIntent | undefined>(undefined);
   const allowNavigation = useRef(false);
   const targets = recipients.filter((row) => row.status !== 'updated' && row.status !== 'kept');
@@ -750,17 +754,29 @@ export function BatchActivities({
         <Button variant="quiet" disabled={busy} onClick={requestExit}>
           {started || !targets.length ? 'Back to students' : 'Cancel'}
         </Button>
-        {targets.length > 0 && (
-          <Button
-            pending={busy}
-            disabled={!entries.length || eligible.length !== targets.length}
-            onClick={() => void apply()}
-          >
-            {busy
-              ? 'Applying…'
-              : `${started ? 'Retry' : 'Apply to'} ${targets.length} ${targets.length === 1 ? 'student' : 'students'}`}
-          </Button>
-        )}
+        <div className="actions">
+          {classroom &&
+            (updated > 0 || recipients.some((row) => (row.plan?.entries.length ?? 0) > 0)) && (
+              <Button
+                variant={targets.length === 0 ? 'primary' : 'secondary'}
+                disabled={busy}
+                onClick={() => setDispatching(true)}
+              >
+                Assign to paired tablets
+              </Button>
+            )}
+          {targets.length > 0 && (
+            <Button
+              pending={busy}
+              disabled={!entries.length || eligible.length !== targets.length}
+              onClick={() => void apply()}
+            >
+              {busy
+                ? 'Applying…'
+                : `${started ? 'Retry' : 'Apply to'} ${targets.length} ${targets.length === 1 ? 'student' : 'students'}`}
+            </Button>
+          )}
+        </div>
         {targets.length > 0 && eligible.length !== targets.length && (
           <p className="muted batch-retry-guidance">
             Review each pending row, or keep its latest plan. Only reviewed rows will be retried.
@@ -812,6 +828,15 @@ export function BatchActivities({
           </div>
           <div className="stack plan-column-selected">{recipientSection}</div>
         </div>
+      )}
+      {dispatching && classroom && (
+        <AssignTabletsDialog
+          students={recipients
+            .filter((row) => row.status === 'updated' || (row.plan && row.plan.entries.length > 0))
+            .map((row) => row.student)}
+          onClose={() => setDispatching(false)}
+          onDispatched={() => void classroom.reloadDevices()}
+        />
       )}
       {leaving && (
         <Dialog title="Leave this batch?" onClose={() => setLeaving(false)}>

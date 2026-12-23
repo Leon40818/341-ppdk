@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Activity } from '../../api/types';
+import type { Activity, DTO } from '../../api/types';
 import { readLocal, saveDraft, type LocalContext } from '../../storage/database';
 import { isTerminal, replayItem } from './evidence';
 import {
@@ -17,21 +17,22 @@ import { playAudio, primeAudioGesture, stopAudio } from '../../media/audio';
 import { navigate } from '../../routes/navigation';
 import { useNavigationGuard } from '../../routes/useNavigationGuard';
 import { acquireLearningLock } from '../../storage/learning-lock';
-import {
-  beginAdultHelp,
-  consumeResumedAttempt,
-  markResumedAttempt,
-} from '../../storage/session-handover';
+import { consumeResumedAttempt, markResumedAttempt } from '../../storage/session-handover';
 import { useSound } from './useSound';
 
 export function markFreshAttempt(attemptId: string) {
   markResumedAttempt(attemptId);
 }
-export function useLearning(attemptId: string, local: LocalContext) {
+export function useLearning(
+  attemptId: string,
+  local: LocalContext,
+  onAskTeacher?: (reason: DTO['CreateHelpRequest']['reason']) => Promise<void>,
+) {
   const sound = useSound(local);
   const [draft, setDraft] = useState<Draft>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [errorSeq, setErrorSeq] = useState(0);
   const [audioError, setAudioError] = useState('');
   const [teacherError, setTeacherError] = useState('');
   const [handoverBusy, setHandoverBusy] = useState(false);
@@ -47,9 +48,14 @@ export function useLearning(attemptId: string, local: LocalContext) {
   const alive = useRef(true);
   const replaying = useRef(false);
   const autoPlayedAttempt = useRef<string | undefined>(undefined);
+  const reportError = (message: string) => {
+    setError(message);
+    setErrorSeq((seq) => seq + 1);
+  };
   useNavigationGuard(
     () => !leaving.current && (writing.current || !!candidate.current),
-    () => setError('This change is not confirmed locally. Keep this page open and retry saving.'),
+    () =>
+      reportError('This change is not confirmed locally. Keep this page open and retry saving.'),
   );
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -78,7 +84,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
     leaving.current = false;
     autoPlayedAttempt.current = undefined;
     void (async () => {
-      await acquireLearningLock(local.info.contextId);
+      await acquireLearningLock(local.info.contextId, 'learning', { lockScope: local.deviceId });
       if (!active) return;
       const stored = await readLocal<Draft>('draft:' + attemptId);
       if (!active) return;
@@ -99,7 +105,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
         if (learningBudgetReached(restored) && !restored.terminal) setBlock('budget');
       }
     })().catch((e) => {
-      if (active) setError(e instanceof Error ? e.message : 'Practice unavailable.');
+      if (active) reportError(e instanceof Error ? e.message : 'Practice unavailable.');
     });
     return () => {
       active = false;
@@ -197,7 +203,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
       return true;
     } catch (e) {
       if (alive.current)
-        setError(e instanceof Error ? e.message : 'Not saved. Keep this page open and retry.');
+        reportError(e instanceof Error ? e.message : 'Not saved. Keep this page open and retry.');
       return false;
     } finally {
       if (!keepLocked) {
@@ -245,7 +251,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
         pause();
       } else {
         console.error(error);
-        setError(
+        reportError(
           error instanceof Error ? error.message : 'That choice could not be recorded. Try again.',
         );
       }
@@ -420,7 +426,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
             setBlock('budget');
             pause();
           } else {
-            setError(err instanceof Error ? err.message : 'Help could not be recorded.');
+            reportError(err instanceof Error ? err.message : 'Help could not be recorded.');
           }
         }
         return;
@@ -457,7 +463,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
         setBlock('budget');
         pause();
       } else {
-        setError(err instanceof Error ? err.message : 'Example could not be recorded.');
+        reportError(err instanceof Error ? err.message : 'Example could not be recorded.');
       }
     }
   }
@@ -509,6 +515,7 @@ export function useLearning(attemptId: string, local: LocalContext) {
     terminal,
     busy: busy || handoverBusy,
     error,
+    errorSeq,
     audioError,
     teacherError,
     saved,
@@ -543,7 +550,6 @@ export function useLearning(attemptId: string, local: LocalContext) {
     teacher: async () => {
       const value = current.current;
       if (!value || writing.current || candidate.current) return;
-      const currentActivity = activeActivityFor(value);
       setHandoverBusy(true);
       setTeacherError('');
       stopAudio();
@@ -551,18 +557,13 @@ export function useLearning(attemptId: string, local: LocalContext) {
       if (await commit(withTime({ ...value, paused: true }))) {
         writing.current = true;
         try {
-          await beginAdultHelp(local, {
-            originReason: 'attempt_pause',
-            returnPath: '/learn/attempt/' + value.envelope.attemptId,
-            activityId: currentActivity?.id,
-            activityTitle: currentActivity?.title,
-            itemIndex: value.index + 1,
-            itemCount: currentActivity?.itemCount,
-          });
+          if (onAskTeacher) {
+            await onAskTeacher('attempt_pause');
+          }
         } catch (e) {
           if (alive.current)
             setTeacherError(
-              e instanceof Error ? e.message : 'Ask teacher could not open. Try again.',
+              e instanceof Error ? e.message : 'Ask teacher could not send. Try again.',
             );
         } finally {
           writing.current = false;

@@ -186,16 +186,14 @@ export function StudentEditor({
                   Someone saved changes first. Your edits are still here. Load the saved version for
                   comparison before saving.
                 </p>
-                {!latest && (
-                  <Button
-                    variant="secondary"
-                    data-conflict-reload
-                    onClick={() => void reload()}
-                    pending={busy}
-                  >
-                    Reload current version
-                  </Button>
-                )}
+                <Button
+                  variant="secondary"
+                  data-conflict-reload
+                  onClick={() => void reload()}
+                  pending={busy}
+                >
+                  Reload current version
+                </Button>
                 {latest && (
                   <>
                     <p>

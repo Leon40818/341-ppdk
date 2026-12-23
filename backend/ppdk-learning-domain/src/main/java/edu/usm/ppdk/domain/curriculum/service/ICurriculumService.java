@@ -18,4 +18,5 @@ public interface ICurriculumService {
     PlanViewVO readCurrentPlan(StudentId student);
     PlanViewVO replacePlan(OwnedStudentSnapshotVO lockedStudent, long expectedVersion, List<ActivityKeyVO> entries);
     ExecutablePlanVO requireCurrentExecutablePlan(OwnedStudentSnapshotVO lockedStudent, java.util.UUID revisionId, long profileVersion);
+    ExecutablePlanVO requireExecutablePlanForDispatch(OwnedStudentSnapshotVO student);
 }

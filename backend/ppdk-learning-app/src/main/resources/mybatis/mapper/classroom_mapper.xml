@@ -1,0 +1,330 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="edu.usm.ppdk.infrastructure.dao.IClassroomDao">
+
+    <sql id="deviceColumns">
+        d.id::text AS id,
+        d.owner_teacher_id::text AS owner_teacher_id,
+        d.device_id::text AS device_id,
+        d.label,
+        d.status,
+        d.current_context_id::text AS current_context_id,
+        d.current_student_id::text AS current_student_id,
+        d.release_requested_at,
+        d.paired_at,
+        d.last_seen_at,
+        d.unpaired_at,
+        d.version
+    </sql>
+
+    <sql id="deviceWithStateColumns">
+        <include refid="deviceColumns"/>,
+        GREATEST(d.last_seen_at, COALESCE(l.updated_at, d.last_seen_at)) AS effective_last_seen_at,
+        l.screen AS live_screen,
+        l.context_id::text AS live_context_id,
+        l.activity_id AS live_activity_id,
+        l.activity_version AS live_activity_version,
+        l.attempt_id::text AS live_attempt_id,
+        l.item_index AS live_item_index,
+        l.item_count AS live_item_count,
+        l.state_json::text AS live_state_json,
+        l.last_interaction_at AS live_last_interaction_at,
+        l.updated_at AS live_updated_at
+    </sql>
+
+    <select id="findDeviceById" resultType="edu.usm.ppdk.infrastructure.dao.po.ClassroomDevicePO">
+        SELECT <include refid="deviceColumns"/>
+          FROM classroom_device d
+         WHERE d.id = CAST(#{id} AS uuid)
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <select id="findPairedByBrowserDeviceId" resultType="edu.usm.ppdk.infrastructure.dao.po.ClassroomDevicePO">
+        SELECT <include refid="deviceColumns"/>
+          FROM classroom_device d
+         WHERE d.device_id = CAST(#{deviceId} AS uuid)
+           AND d.status = 'PAIRED'
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <select id="findDeviceByCurrentContextId" resultType="edu.usm.ppdk.infrastructure.dao.po.ClassroomDevicePO">
+        SELECT <include refid="deviceColumns"/>
+          FROM classroom_device d
+         WHERE d.current_context_id = CAST(#{contextId} AS uuid)
+           AND d.status = 'PAIRED'
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <select id="findDeviceByCurrentStudentId" resultType="edu.usm.ppdk.infrastructure.dao.po.ClassroomDevicePO">
+        SELECT <include refid="deviceColumns"/>
+          FROM classroom_device d
+         WHERE d.current_student_id = CAST(#{studentId} AS uuid)
+           AND d.status = 'PAIRED'
+    </select>
+
+    <select id="listPairedWithStateByOwner" resultType="edu.usm.ppdk.infrastructure.dao.po.ClassroomDeviceWithStateRowPO">
+        SELECT <include refid="deviceWithStateColumns"/>
+          FROM classroom_device d
+          LEFT JOIN device_live_state l ON l.classroom_device_id = d.id
+         WHERE d.owner_teacher_id = CAST(#{ownerTeacherId} AS uuid)
+           AND d.status = 'PAIRED'
+         ORDER BY d.paired_at ASC, d.id ASC
+    </select>
+
+    <select id="findWithStateById" resultType="edu.usm.ppdk.infrastructure.dao.po.ClassroomDeviceWithStateRowPO">
+        SELECT <include refid="deviceWithStateColumns"/>
+          FROM classroom_device d
+          LEFT JOIN device_live_state l ON l.classroom_device_id = d.id
+         WHERE d.id = CAST(#{id} AS uuid)
+    </select>
+
+    <select id="countPairedByOwner" resultType="int">
+        SELECT count(*)
+          FROM classroom_device
+         WHERE owner_teacher_id = CAST(#{ownerTeacherId} AS uuid)
+           AND status = 'PAIRED'
+    </select>
+
+    <insert id="insertDevice">
+        INSERT INTO classroom_device (
+            id, owner_teacher_id, device_id, label, status,
+            current_context_id, current_student_id, release_requested_at,
+            paired_at, last_seen_at, unpaired_at, version
+        ) VALUES (
+            CAST(#{id} AS uuid),
+            CAST(#{ownerTeacherId} AS uuid),
+            CAST(#{deviceId} AS uuid),
+            #{label},
+            #{status},
+            CAST(#{currentContextId,jdbcType=VARCHAR} AS uuid),
+            CAST(#{currentStudentId,jdbcType=VARCHAR} AS uuid),
+            #{releaseRequestedAt,jdbcType=TIMESTAMP},
+            #{pairedAt},
+            #{lastSeenAt},
+            #{unpairedAt,jdbcType=TIMESTAMP},
+            #{version}
+        )
+    </insert>
+
+    <update id="updateDevice">
+        UPDATE classroom_device
+           SET label = #{device.label},
+               status = #{device.status},
+               current_context_id = CAST(#{device.currentContextId,jdbcType=VARCHAR} AS uuid),
+               current_student_id = CAST(#{device.currentStudentId,jdbcType=VARCHAR} AS uuid),
+               release_requested_at = #{device.releaseRequestedAt,jdbcType=TIMESTAMP},
+               last_seen_at = #{device.lastSeenAt},
+               unpaired_at = #{device.unpairedAt,jdbcType=TIMESTAMP},
+               version = #{device.version}
+         WHERE id = CAST(#{device.id} AS uuid)
+           AND version = #{expectedVersion}
+    </update>
+
+    <update id="touchDeviceLastSeenIfStale">
+        UPDATE classroom_device
+           SET last_seen_at = #{lastSeenAt}
+         WHERE id = CAST(#{id} AS uuid)
+           AND status = 'PAIRED'
+           AND last_seen_at &lt;= #{staleBefore}
+    </update>
+
+    <sql id="tokenColumns">
+        id::text AS id,
+        owner_teacher_id::text AS owner_teacher_id,
+        token_hash,
+        short_code_hash,
+        suggested_label,
+        created_at,
+        expires_at,
+        consumed_at,
+        consumed_device_id::text AS consumed_device_id,
+        revoked_at
+    </sql>
+
+    <select id="findTokenByIdForUpdate" resultType="edu.usm.ppdk.infrastructure.dao.po.DevicePairingTokenPO">
+        SELECT <include refid="tokenColumns"/>
+          FROM device_pairing_token
+         WHERE id = CAST(#{id} AS uuid)
+           FOR UPDATE
+    </select>
+
+    <select id="findTokenByHashForUpdate" resultType="edu.usm.ppdk.infrastructure.dao.po.DevicePairingTokenPO">
+        SELECT <include refid="tokenColumns"/>
+          FROM device_pairing_token
+         WHERE token_hash = #{tokenHash}
+           FOR UPDATE
+    </select>
+
+    <select id="findTokenByShortCodeHashForUpdate" resultType="edu.usm.ppdk.infrastructure.dao.po.DevicePairingTokenPO">
+        SELECT <include refid="tokenColumns"/>
+          FROM device_pairing_token
+         WHERE short_code_hash = #{shortCodeHash}
+           FOR UPDATE
+    </select>
+
+    <insert id="insertToken">
+        INSERT INTO device_pairing_token (
+            id, owner_teacher_id, token_hash, short_code_hash, suggested_label,
+            created_at, expires_at, consumed_at, consumed_device_id, revoked_at
+        ) VALUES (
+            CAST(#{id} AS uuid),
+            CAST(#{ownerTeacherId} AS uuid),
+            #{tokenHash},
+            #{shortCodeHash},
+            #{suggestedLabel},
+            #{createdAt},
+            #{expiresAt},
+            #{consumedAt,jdbcType=TIMESTAMP},
+            CAST(#{consumedDeviceId,jdbcType=VARCHAR} AS uuid),
+            #{revokedAt,jdbcType=TIMESTAMP}
+        )
+    </insert>
+
+    <update id="updateToken">
+        UPDATE device_pairing_token
+           SET consumed_at = #{consumedAt,jdbcType=TIMESTAMP},
+               consumed_device_id = CAST(#{consumedDeviceId,jdbcType=VARCHAR} AS uuid),
+               revoked_at = #{revokedAt,jdbcType=TIMESTAMP}
+         WHERE id = CAST(#{id} AS uuid)
+    </update>
+
+    <delete id="deleteExpiredUnconsumedTokens">
+        DELETE FROM device_pairing_token
+         WHERE id IN (
+             SELECT id
+               FROM device_pairing_token
+              WHERE consumed_at IS NULL
+                AND expires_at &lt; #{cutoff}
+              ORDER BY expires_at ASC
+              LIMIT #{limit}
+         )
+    </delete>
+
+    <insert id="upsertLiveState">
+        INSERT INTO device_live_state (
+            classroom_device_id, owner_teacher_id, screen, context_id,
+            activity_id, activity_version, attempt_id, item_index, item_count,
+            state_json, last_interaction_at, updated_at
+        ) VALUES (
+            CAST(#{classroomDeviceId} AS uuid),
+            CAST(#{ownerTeacherId} AS uuid),
+            #{screen},
+            CAST(#{contextId,jdbcType=VARCHAR} AS uuid),
+            #{activityId},
+            #{activityVersion},
+            CAST(#{attemptId,jdbcType=VARCHAR} AS uuid),
+            #{itemIndex},
+            #{itemCount},
+            #{stateJson,typeHandler=edu.usm.ppdk.infrastructure.dao.JsonObjectTypeHandler,jdbcType=OTHER},
+            #{lastInteractionAt},
+            #{updatedAt}
+        )
+        ON CONFLICT (classroom_device_id) DO UPDATE SET
+            screen = EXCLUDED.screen,
+            context_id = EXCLUDED.context_id,
+            activity_id = EXCLUDED.activity_id,
+            activity_version = EXCLUDED.activity_version,
+            attempt_id = EXCLUDED.attempt_id,
+            item_index = EXCLUDED.item_index,
+            item_count = EXCLUDED.item_count,
+            state_json = EXCLUDED.state_json,
+            last_interaction_at = EXCLUDED.last_interaction_at,
+            updated_at = EXCLUDED.updated_at
+    </insert>
+
+    <select id="findLiveStateByDeviceId" resultType="edu.usm.ppdk.infrastructure.dao.po.DeviceLiveStatePO">
+        SELECT classroom_device_id::text AS classroom_device_id,
+               owner_teacher_id::text AS owner_teacher_id,
+               screen,
+               context_id::text AS context_id,
+               activity_id,
+               activity_version,
+               attempt_id::text AS attempt_id,
+               item_index,
+               item_count,
+               state_json::text AS state_json,
+               last_interaction_at,
+               updated_at
+          FROM device_live_state
+         WHERE classroom_device_id = CAST(#{classroomDeviceId} AS uuid)
+    </select>
+
+    <delete id="deleteLiveStateByDeviceId">
+        DELETE FROM device_live_state
+         WHERE classroom_device_id = CAST(#{classroomDeviceId} AS uuid)
+    </delete>
+
+    <sql id="helpColumns">
+        id::text AS id,
+        classroom_device_id::text AS classroom_device_id,
+        owner_teacher_id::text AS owner_teacher_id,
+        context_id::text AS context_id,
+        student_id::text AS student_id,
+        status,
+        reason,
+        requested_at,
+        acknowledged_at,
+        resolved_at
+    </sql>
+
+    <select id="findHelpRequestById" resultType="edu.usm.ppdk.infrastructure.dao.po.HelpRequestPO">
+        SELECT <include refid="helpColumns"/>
+          FROM device_help_request
+         WHERE id = CAST(#{id} AS uuid)
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <select id="findActiveHelpRequestByDeviceId" resultType="edu.usm.ppdk.infrastructure.dao.po.HelpRequestPO">
+        SELECT <include refid="helpColumns"/>
+          FROM device_help_request
+         WHERE classroom_device_id = CAST(#{classroomDeviceId} AS uuid)
+           AND status IN ('OPEN', 'ACKNOWLEDGED')
+        <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <select id="listActiveHelpRequestsByOwner" resultType="edu.usm.ppdk.infrastructure.dao.po.HelpRequestPO">
+        SELECT <include refid="helpColumns"/>
+          FROM device_help_request
+         WHERE owner_teacher_id = CAST(#{ownerTeacherId} AS uuid)
+           AND status IN ('OPEN', 'ACKNOWLEDGED')
+         ORDER BY requested_at DESC
+    </select>
+
+    <insert id="insertHelpRequest">
+        INSERT INTO device_help_request (
+            id, classroom_device_id, owner_teacher_id, context_id, student_id,
+            status, reason, requested_at, acknowledged_at, resolved_at
+        ) VALUES (
+            CAST(#{id} AS uuid),
+            CAST(#{classroomDeviceId} AS uuid),
+            CAST(#{ownerTeacherId} AS uuid),
+            CAST(#{contextId,jdbcType=VARCHAR} AS uuid),
+            CAST(#{studentId,jdbcType=VARCHAR} AS uuid),
+            #{status},
+            #{reason},
+            #{requestedAt},
+            #{acknowledgedAt,jdbcType=TIMESTAMP},
+            #{resolvedAt,jdbcType=TIMESTAMP}
+        )
+    </insert>
+
+    <update id="updateHelpRequest">
+        UPDATE device_help_request
+           SET status = #{status},
+               acknowledged_at = #{acknowledgedAt,jdbcType=TIMESTAMP},
+               resolved_at = #{resolvedAt,jdbcType=TIMESTAMP}
+         WHERE id = CAST(#{id} AS uuid)
+    </update>
+
+    <delete id="deleteResolvedHelpRequests">
+        DELETE FROM device_help_request
+         WHERE id IN (
+             SELECT id
+               FROM device_help_request
+              WHERE status = 'RESOLVED'
+                AND resolved_at &lt; #{cutoff}
+              ORDER BY resolved_at ASC
+              LIMIT #{limit}
+         )
+    </delete>
+</mapper>

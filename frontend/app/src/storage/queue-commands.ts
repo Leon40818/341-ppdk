@@ -1,8 +1,46 @@
 import { realmName } from './realm';
 import { assertApiTransportReady } from '../api/transport';
 import { api, ApiError, currentSessionEpoch, isSessionTransitioning } from '../api/client';
-import type { Session } from '../api/types';
-import { ownedQueue, readLocal, saveLocal, type LocalContext, type QueueEntry } from './database';
+import type { KioskSession, Session } from '../api/types';
+import type { Draft } from '../features/learning/draft';
+import {
+  allLocal,
+  isUnconfirmedQueueEntry,
+  ownedQueue,
+  saveLocal,
+  type QueueEntry,
+} from './database';
+
+export async function kioskQueueRows(
+  ownerTeacherId: string,
+  deviceId: string,
+): Promise<QueueEntry[]> {
+  return (await ownedQueue(ownerTeacherId)).filter((row) => row.envelope.deviceId === deviceId);
+}
+
+export async function pendingRowsForSession(session: Session): Promise<QueueEntry[]> {
+  if (session.mode === 'ANONYMOUS') return [];
+  if (session.mode === 'TEACHER') {
+    return (await ownedQueue(session.teacherId)).filter((row) => row.state === 'pending');
+  }
+  return (await kioskQueueRows(session.ownerTeacherId, session.deviceId)).filter(
+    (row) => row.state === 'pending',
+  );
+}
+
+export async function unuploadedLocalWorkSummary(): Promise<{
+  unconfirmedQueueCount: number;
+  activeDraftCount: number;
+}> {
+  const [queueEntries, drafts] = await Promise.all([
+    allLocal<QueueEntry>('queue:'),
+    allLocal<Draft>('draft:'),
+  ]);
+  return {
+    unconfirmedQueueCount: queueEntries.filter(isUnconfirmedQueueEntry).length,
+    activeDraftCount: drafts.filter((draft) => !draft.terminal).length,
+  };
+}
 
 export async function syncQueue(session: Session) {
   if (!navigator.onLine || session.mode === 'ANONYMOUS') return;
@@ -16,18 +54,40 @@ export async function syncQueue(session: Session) {
     async (lock) => {
       if (!lock) return;
       if (isSessionTransitioning() || currentSessionEpoch() !== startEpoch) return;
-      let rows: QueueEntry[];
-      if (session.mode === 'TEACHER') rows = await ownedQueue(session.teacherId);
-      else {
-        const local = await readLocal<LocalContext>('context:' + session.contextId);
-        if (!local) return;
-        rows = (await ownedQueue(local.info.ownerTeacherId)).filter(
-          (row) => row.envelope.contextId === session.contextId,
-        );
-      }
+      const rows =
+        session.mode === 'TEACHER'
+          ? await ownedQueue(session.teacherId)
+          : await kioskQueueRows(session.ownerTeacherId, session.deviceId);
       await drainQueue(rows, startEpoch);
     },
   );
+}
+
+export async function retryKioskQueue(session: KioskSession) {
+  if (!navigator.onLine) throw new Error('Reconnect to Wi-Fi before retrying upload.');
+  assertApiTransportReady();
+  await navigator.locks.request(realmName('ppdk.sync-device'), async () => {
+    const startEpoch = currentSessionEpoch();
+    const verified = await api.session();
+    if (
+      verified.mode !== 'KIOSK' ||
+      verified.ownerTeacherId !== session.ownerTeacherId ||
+      verified.deviceId !== session.deviceId
+    ) {
+      throw new Error('This tablet is no longer paired to the original teacher.');
+    }
+    const rows = await kioskQueueRows(verified.ownerTeacherId, verified.deviceId);
+    for (const row of rows) {
+      if (row.state === 'pending' || row.state === 'needs_auth') {
+        await saveLocal('queue:' + row.envelope.attemptId, {
+          ...row,
+          state: 'pending',
+          retryAt: 0,
+        });
+      }
+    }
+    await drainQueue(await kioskQueueRows(verified.ownerTeacherId, verified.deviceId), startEpoch);
+  });
 }
 
 // Wait for an in-flight drain and verify identity before changing current rows.

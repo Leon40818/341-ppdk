@@ -33,22 +33,24 @@ const canonical = (value) =>
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const ops = Object.entries(api.paths).flatMap(([p, methods]) =>
   Object.entries(methods)
-    .filter(([m]) => ['get', 'post', 'put', 'patch'].includes(m))
+    .filter(([m]) => ['get', 'post', 'put', 'patch', 'delete'].includes(m))
     .map(([method, spec]) => ({ p, method, spec })),
 );
 if (
-  cases.length !== 25 ||
-  new Set(cases.map((c) => c.operationId)).size !== 25 ||
-  ops.length !== 25
+  cases.length !== 41 ||
+  new Set(cases.map((c) => c.operationId)).size !== 41 ||
+  ops.length !== 41
 )
-  throw new Error('Expected 25 unique operations');
+  throw new Error('Expected 41 unique operations');
 for (const { p, method, spec } of ops) {
   const c = cases.find((c) => c.operationId === spec.operationId);
   if (!c || c.path !== p || c.method.toLowerCase() !== method)
     throw new Error('Missing operation: ' + spec.operationId);
   const response = spec.responses[String(c.status)];
   if (!response) throw new Error('Undeclared response ' + c.operationId);
-  const schema = response.content?.['application/json']?.schema;
+  const schema =
+    response.content?.['application/json']?.schema ??
+    response.content?.['text/event-stream']?.schema;
   if (schema) validate(schema, c.body, c.operationId + ' response');
   const request = spec.requestBody?.content?.['application/json']?.schema;
   if (request) validate(request, c.request, c.operationId + ' request');
@@ -104,7 +106,7 @@ if (hash(JSON.stringify(canonical(bundle))) !== bundleDigest)
   throw new Error('Bundle digest mismatch');
 console.log(
   JSON.stringify({
-    operations: 25,
+    operations: 41,
     schemaChecks: checked,
     activities: activities.length,
     localizedActivitiesMs: activitiesMs.length,

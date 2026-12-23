@@ -106,11 +106,28 @@ class ContentExtensionHttpTest {
         return new ActivityVersionAggregate(draft.key(),title,draft.type(),draft.schemaVersion(),draft.locale(),draft.items(),draft.resources(),codec.digest(draft));
     }
     private Fixture prepared(String username,String activity) throws Exception {
-        var state=login(username);String student=create(state,"Attempt Demo");var plan=body(state.send("PUT","/students/"+student+"/plan",plan(activity),"\"0\"",true));
-        String context=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();var response=state.send("POST","/learning-contexts",json.writeValueAsString(Map.of("contextId",context,"studentId",student,"planRevisionId",plan.get("revisionId"),"expectedProfileVersion",1,"deviceId",device)),null,true);assertEquals(201,response.statusCode());
-        var bundleResponse=state.send("GET","/learning-contexts/"+context+"/bundle",null,null,false);assertEquals(200,bundleResponse.statusCode());return new Fixture(state,student,context,device,(String)body(response).get("bundleDigest"),body(bundleResponse));
+        var owner=login(username);ensureDeviceHeadroom(owner);
+        String student=create(owner,"Attempt Demo");body(owner.send("PUT","/students/"+student+"/plan",plan(activity),"\"0\"",true));
+        String context=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();
+        var tokenResp=owner.send("POST","/classroom/pairing-tokens","{\"suggestedLabel\":\"Ext Tablet\"}",null,true);assertEquals(201,tokenResp.statusCode());
+        var kiosk=new State();kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        var pairResp=kiosk.send("POST","/kiosk/pair",json.writeValueAsString(Map.of("code",body(tokenResp).get("shortCode"),"deviceId",device)),null,true);assertEquals(200,pairResp.statusCode());
+        kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        String classroomDeviceId=(String)body(pairResp).get("classroomDeviceId");
+        var assigned=owner.send("POST","/classroom/devices/"+classroomDeviceId+"/assign",json.writeValueAsString(Map.of("studentId",student,"contextId",context)),null,true);assertEquals(201,assigned.statusCode());
+        String digest=(String)((Map<?,?>)body(assigned).get("context")).get("bundleDigest");
+        var bundleResponse=owner.send("GET","/learning-contexts/"+context+"/bundle",null,null,false);assertEquals(200,bundleResponse.statusCode());
+        return new Fixture(kiosk,student,context,device,digest,body(bundleResponse));
     }
-    private void activate(Fixture f) throws Exception {assertEquals(200,f.learner.send("POST","/learning-contexts/"+f.context+"/activate",json.writeValueAsString(Map.of("bundleDigest",f.digest)),null,true).statusCode());f.learner.csrf=(String)body(f.learner.send("GET","/auth/csrf",null,null,false)).get("token");}
+    private void ensureDeviceHeadroom(State owner) throws Exception {
+        var items=(List<?>)body(owner.send("GET","/classroom/devices",null,null,false)).get("devices");
+        while(items.size()>=8){
+            String oldest=(String)((Map<?,?>)items.getFirst()).get("classroomDeviceId");
+            assertEquals(204,owner.send("DELETE","/classroom/devices/"+oldest,null,null,true).statusCode());
+            items=(List<?>)body(owner.send("GET","/classroom/devices",null,null,false)).get("devices");
+        }
+    }
+    private void activate(Fixture f) throws Exception {assertEquals(200,f.learner.send("POST","/kiosk/contexts/"+f.context+"/activate",json.writeValueAsString(Map.of("bundleDigest",f.digest)),null,true).statusCode());}
     private record Fixture(State learner,String student,String context,String device,String digest,Map<?,?> bundle) { }
     private List<Map<?,?>> fixtureCases(String file) throws Exception {try(var input=getClass().getClassLoader().getResourceAsStream("evidence-fixtures/"+file)){assertNotNull(input);return ((List<?>)json.readValue(input,Map.class).get("cases")).stream().<Map<?,?>>map(v->(Map<?,?>)v).toList();}}
     private Map<String,Object> payload(Map<?,?> sample,Fixture f,UUID attempt) {var result=cloneMap((Map<?,?>)sample.get("request"));result.put("attemptId",attempt.toString());result.put("contextId",f.context);result.put("deviceId",f.device);return result;}

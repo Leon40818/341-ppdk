@@ -112,3 +112,137 @@ export function loadSettings(options, appRoot) {
   }
   return { options, owner, tls };
 }
+
+export const SSE_PROXY_ROUTE = '^/api/v1/(?:classroom|kiosk)/events$';
+
+const HOP_BY_HOP_HEADERS = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+  'http2-settings',
+]);
+
+function filterProxyResponseHeaders(rawHeaders) {
+  const headers = {};
+  const dynamicHopByHop = new Set(HOP_BY_HOP_HEADERS);
+  const connectionValue = rawHeaders?.connection;
+  if (typeof connectionValue === 'string') {
+    for (const token of connectionValue.split(',')) {
+      const normalized = token.trim().toLowerCase();
+      if (normalized) dynamicHopByHop.add(normalized);
+    }
+  }
+  for (const [key, value] of Object.entries(rawHeaders ?? {})) {
+    const lower = key.toLowerCase();
+    if (value === undefined || dynamicHopByHop.has(lower)) continue;
+    headers[lower] = value;
+  }
+  return headers;
+}
+
+function isResponseClosed(res) {
+  return Boolean(res.writableEnded || res.destroyed || res.stream?.closed || res.stream?.destroyed);
+}
+
+export function createEdgeProxyConfig({ backendOrigin, agent }) {
+  const standardProxy = {
+    target: backendOrigin,
+    agent,
+    secure: true,
+    changeOrigin: false,
+    xfwd: false,
+  };
+  const sseProxy = {
+    ...standardProxy,
+    timeout: 0,
+    proxyTimeout: 0,
+    selfHandleResponse: true,
+    headers: { 'accept-encoding': 'identity' },
+    configure(proxyServer) {
+      proxyServer.on('proxyReq', (proxyReq, req, res) => {
+        if (!proxyReq.headersSent) {
+          proxyReq.removeHeader?.('accept-encoding');
+          proxyReq.setHeader?.('accept-encoding', 'identity');
+        }
+        proxyReq.setTimeout?.(0);
+        proxyReq.setNoDelay?.(true);
+        req.setTimeout?.(0);
+        if (req.socket && !req.socket.destroyed) {
+          req.socket.setTimeout?.(0);
+          req.socket.setNoDelay?.(true);
+        }
+        res.setTimeout?.(0);
+        if (res.socket && !res.socket.destroyed) {
+          res.socket.setTimeout?.(0);
+          res.socket.setNoDelay?.(true);
+        }
+        const abortUpstream = () => {
+          if (!res.writableEnded && !proxyReq.destroyed) proxyReq.destroy();
+        };
+        res.once('close', abortUpstream);
+        req.once('aborted', abortUpstream);
+      });
+      proxyServer.on('proxyRes', (proxyRes, req, res) => {
+        if (proxyRes.socket && !proxyRes.socket.destroyed) {
+          proxyRes.socket.setTimeout?.(0);
+          proxyRes.socket.setNoDelay?.(true);
+        }
+        if (req.socket && !req.socket.destroyed) {
+          req.socket.setTimeout?.(0);
+          req.socket.setNoDelay?.(true);
+        }
+        if (res.socket && !res.socket.destroyed) {
+          res.socket.setTimeout?.(0);
+          res.socket.setNoDelay?.(true);
+        }
+
+        if (isResponseClosed(res)) {
+          if (!proxyRes.destroyed) proxyRes.destroy();
+          return;
+        }
+        const statusCode = proxyRes.statusCode ?? 502;
+        const headers = filterProxyResponseHeaders(proxyRes.headers);
+        const contentType = String(headers['content-type'] ?? '').toLowerCase();
+        if (statusCode === 200 && contentType.includes('text/event-stream')) {
+          headers['cache-control'] = headers['cache-control'] || 'no-cache, no-store, no-transform';
+          headers['x-accel-buffering'] = headers['x-accel-buffering'] || 'no';
+          delete headers['content-length'];
+        }
+        if (!res.headersSent && !isResponseClosed(res)) {
+          res.writeHead(statusCode, headers);
+          res.flushHeaders?.();
+        }
+        const closeDownstream = () => {
+          if (!proxyRes.destroyed) proxyRes.destroy();
+        };
+        res.once('close', closeDownstream);
+        proxyRes.on('data', (chunk) => {
+          if (isResponseClosed(res)) {
+            closeDownstream();
+            return;
+          }
+          res.write(chunk);
+        });
+        proxyRes.on('end', () => {
+          res.off('close', closeDownstream);
+          if (!isResponseClosed(res)) res.end();
+        });
+        proxyRes.on('error', () => {
+          res.off('close', closeDownstream);
+          if (!isResponseClosed(res)) res.end();
+        });
+      });
+    },
+  };
+  return {
+    [SSE_PROXY_ROUTE]: sseProxy,
+    '^/api/v1(?:/|$)': standardProxy,
+    '^/content(?:/|$)': standardProxy,
+  };
+}

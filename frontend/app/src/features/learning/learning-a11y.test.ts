@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Notice } from '../../components/primitives/Notice';
 import { ActivityRow } from '../shared/ActivityPresentation';
 import { LearningStage, LearningSupports } from './LearningStage';
+import { shouldFocusRetrySave } from './LearningAttempt';
 import { learnerCopy } from './learner-copy';
 import content from '../../mocks/activities.json';
 import type { Activity } from '../../api/types';
@@ -264,5 +265,17 @@ describe('UX-04, UX-11, UX-12 accessible markup verification', () => {
       }),
     );
     expect(step1OrderFullMs).toContain('Semak urutan anda');
+  });
+
+  it('MD-SUP-16 shouldFocusRetrySave focuses on initial and consecutive same-message save failures without stealing focus on unrelated updates', () => {
+    expect(shouldFocusRetrySave('', 0, 0)).toBe(false);
+    // Initial save failure (seq 0 -> 1) focuses Try saving again
+    expect(shouldFocusRetrySave('QuotaExceededError', 1, 0)).toBe(true);
+    // Unrelated re-render (e.g. offline notice) while same error persists does not steal focus
+    expect(shouldFocusRetrySave('QuotaExceededError', 1, 1)).toBe(false);
+    // Consecutive retry failure with identical error string (seq 1 -> 2) re-focuses Try saving again
+    expect(shouldFocusRetrySave('QuotaExceededError', 2, 1)).toBe(true);
+    // Cleared error never requests focus
+    expect(shouldFocusRetrySave('', 2, 1)).toBe(false);
   });
 });

@@ -2,7 +2,7 @@ package edu.usm.ppdk.domain.identity.model.aggregate;
 
 import edu.usm.ppdk.domain.identity.model.valobj.SessionModeVO;
 import edu.usm.ppdk.domain.identity.model.valobj.SessionPrincipalVO;
-import edu.usm.ppdk.types.common.ContextId;
+import edu.usm.ppdk.types.common.ClassroomDeviceId;
 import edu.usm.ppdk.types.common.TeacherId;
 import edu.usm.ppdk.types.exception.BusinessException;
 
@@ -11,12 +11,13 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
-/** 当前数据库会话状态；调用方事务负责轮换旧行/新行及模式持久化的原子性。 */
+/** Clean 3-mode database browser session (ANONYMOUS | TEACHER | KIOSK). */
 public record BrowserSessionAggregate(UUID id, String credentialHash, SessionModeVO mode,
-                                       TeacherId teacherId, ContextId contextId, String csrfSecret,
-                                       Instant createdAt, Instant lastSeenAt, Instant expiresAt, Instant revokedAt) {
+                                      TeacherId teacherId, ClassroomDeviceId kioskDeviceId, String csrfSecret,
+                                      Instant createdAt, Instant lastSeenAt, Instant expiresAt, Instant revokedAt) {
     private static final Duration IDLE_TIMEOUT = Duration.ofMinutes(30);
-    private static final Duration AUTHENTICATED_LIFETIME = Duration.ofHours(8);
+    private static final Duration TEACHER_LIFETIME = Duration.ofHours(8);
+    private static final Duration KIOSK_LIFETIME = Duration.ofHours(12);
 
     public BrowserSessionAggregate {
         Objects.requireNonNull(id);
@@ -29,9 +30,9 @@ public record BrowserSessionAggregate(UUID id, String credentialHash, SessionMod
             throw new IllegalArgumentException("Invalid session secret material");
         }
         boolean validIdentity = switch (mode) {
-            case ANONYMOUS -> teacherId == null && contextId == null;
-            case TEACHER -> teacherId != null && contextId == null;
-            case LEARNER -> teacherId == null && contextId != null;
+            case ANONYMOUS -> teacherId == null && kioskDeviceId == null;
+            case TEACHER -> teacherId != null && kioskDeviceId == null;
+            case KIOSK -> teacherId == null && kioskDeviceId != null;
         };
         if (!validIdentity || !expiresAt.isAfter(createdAt) || lastSeenAt.isBefore(createdAt)
                 || (revokedAt != null && revokedAt.isBefore(createdAt))) {
@@ -46,7 +47,12 @@ public record BrowserSessionAggregate(UUID id, String credentialHash, SessionMod
 
     public static BrowserSessionAggregate teacher(UUID id, String hash, TeacherId teacher, String csrf, Instant now) {
         return new BrowserSessionAggregate(id, hash, SessionModeVO.TEACHER, teacher, null, csrf,
-                now, now, now.plus(AUTHENTICATED_LIFETIME), null);
+                now, now, now.plus(TEACHER_LIFETIME), null);
+    }
+
+    public static BrowserSessionAggregate kiosk(UUID id, String hash, ClassroomDeviceId kioskDeviceId, String csrf, Instant now) {
+        return new BrowserSessionAggregate(id, hash, SessionModeVO.KIOSK, null, kioskDeviceId, csrf,
+                now, now, now.plus(KIOSK_LIFETIME), null);
     }
 
     public Instant effectiveExpiry() {
@@ -60,32 +66,19 @@ public record BrowserSessionAggregate(UUID id, String credentialHash, SessionMod
 
     public SessionPrincipalVO principal(Instant now) {
         requireCurrent(now);
-        return new SessionPrincipalVO(id, mode, teacherId, contextId, effectiveExpiry());
+        return new SessionPrincipalVO(id, mode, teacherId, kioskDeviceId, effectiveExpiry());
     }
 
-    /** 只有对象授权成功后才调用；不能由过滤器预先更新。 */
+    /** Updated only after successful object authorization, never preemptively in HTTP filters. */
     public BrowserSessionAggregate touch(Instant now) {
         requireCurrent(now);
-        return new BrowserSessionAggregate(id, credentialHash, mode, teacherId, contextId, csrfSecret,
+        return new BrowserSessionAggregate(id, credentialHash, mode, teacherId, kioskDeviceId, csrfSecret,
                 createdAt, now.isBefore(lastSeenAt) ? lastSeenAt : now, expiresAt, null);
-    }
-
-    public BrowserSessionAggregate downgrade(ContextId context, String newCsrf, Instant now) {
-        requireCurrent(now);
-        Objects.requireNonNull(context);
-        if (mode == SessionModeVO.LEARNER && context.equals(contextId)) {
-            return this;
-        }
-        if (mode != SessionModeVO.TEACHER) {
-            throw new BusinessException("ROLE_FORBIDDEN", "Current session cannot activate this context");
-        }
-        return new BrowserSessionAggregate(id, credentialHash, SessionModeVO.LEARNER, null, context, newCsrf,
-                createdAt, now, now.plus(AUTHENTICATED_LIFETIME), null);
     }
 
     public BrowserSessionAggregate revoke(Instant now) {
         if (revokedAt != null) return this;
-        return new BrowserSessionAggregate(id, credentialHash, mode, teacherId, contextId, csrfSecret,
+        return new BrowserSessionAggregate(id, credentialHash, mode, teacherId, kioskDeviceId, csrfSecret,
                 createdAt, lastSeenAt, expiresAt, now);
     }
 

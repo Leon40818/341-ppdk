@@ -729,7 +729,7 @@
   }
   .order-choices {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-8);
+    gap: var(--space-12);
   }
   .order-choices .choice-card {
     padding: var(--space-8);
@@ -797,7 +797,7 @@
     margin: 0;
   }
   .choice-grid {
-    gap: var(--space-8);
+    gap: var(--space-12);
   }
   .choice-card,
   .order-choices .choice-card {

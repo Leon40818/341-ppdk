@@ -95,12 +95,21 @@ public class IdentityController {
         if (result.credential() != null) SessionCookies.set(response, result.credential());
     }
     static Map<String, Object> wire(SessionResponseDTO session) {
-        var body = new LinkedHashMap<String, Object>(); body.put("mode", session.mode());
-        if (session.teacherId() != null) body.put("teacherId", session.teacherId());
-        if (session.username() != null) body.put("username", session.username());
-        if (session.displayName() != null) body.put("displayName", session.displayName());
-        if (session.contextId() != null) body.put("contextId", session.contextId());
-        if (session.expiresAt() != null) body.put("expiresAt", session.expiresAt());
+        var body = new LinkedHashMap<String, Object>();
+        body.put("mode", session.mode());
+        if ("TEACHER".equals(session.mode())) {
+            body.put("teacherId", session.teacherId());
+            body.put("username", session.username());
+            body.put("displayName", session.displayName());
+            body.put("expiresAt", session.expiresAt());
+        } else if ("KIOSK".equals(session.mode())) {
+            body.put("ownerTeacherId", session.ownerTeacherId());
+            body.put("classroomDeviceId", session.classroomDeviceId());
+            body.put("deviceId", session.deviceId());
+            body.put("deviceLabel", session.deviceLabel());
+            body.put("contextId", session.contextId());
+            body.put("expiresAt", session.expiresAt());
+        }
         return body;
     }
 }

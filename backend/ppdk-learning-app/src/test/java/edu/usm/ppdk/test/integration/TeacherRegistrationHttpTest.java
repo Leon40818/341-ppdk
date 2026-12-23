@@ -84,11 +84,11 @@ class TeacherRegistrationHttpTest {
     }
 
     @Test @Order(1) void registrationPrecedenceValidationSecretConflictAndSessionEnrichment() throws Exception {
-        // 1. LEARNER gets 403 ROLE_FORBIDDEN even with invalid body and session stays intact
-        var learner = activatedLearner();
-        var learnerResp = learner.send("POST", "/auth/register", "{}", true);
-        assertProblem(403, "ROLE_FORBIDDEN", learnerResp);
-        assertEquals("LEARNER", body(learner.send("GET", "/auth/session", null, false)).get("mode"));
+        // 1. KIOSK gets 403 ROLE_FORBIDDEN even with invalid body and session stays intact
+        var kiosk = pairedKiosk();
+        var kioskResp = kiosk.send("POST", "/auth/register", "{}", true);
+        assertProblem(403, "ROLE_FORBIDDEN", kioskResp);
+        assertEquals("KIOSK", body(kiosk.send("GET", "/auth/session", null, false)).get("mode"));
 
         // 2. Field validation -> 422 VALIDATION_FAILED before consuming secret/DB
         var anon = fresh();
@@ -187,22 +187,19 @@ class TeacherRegistrationHttpTest {
         assertTrue(retryAfter >= 1 && retryAfter <= 60);
     }
 
-    private State activatedLearner() throws Exception {
+    private State pairedKiosk() throws Exception {
         var t = fresh();
         assertEquals(200, t.send("POST", "/auth/login", json.writeValueAsString(Map.of("username", seedUser, "password", seedPass)), true).statusCode());
         t.refresh();
-        var student = (String) body(t.send("POST", "/students",
-                "{\"alias\":\"Reg Learner\",\"avatarKey\":\"AVATAR_1\",\"settings\":{\"optionCount\":3,\"soundEnabled\":false,\"celebrationEnabled\":false,\"rewardKind\":\"STAR\"}}", true)).get("id");
-        var plan = body(t.send("PUT", "/students/" + student + "/plan",
-                "{\"entries\":[{\"activityId\":\"object-recognition\",\"activityVersion\":1}]}", true, "\"0\""));
-        String ctx = UUID.randomUUID().toString();
-        var prep = body(t.send("POST", "/learning-contexts", json.writeValueAsString(Map.of(
-                "contextId", ctx, "studentId", student, "planRevisionId", plan.get("revisionId"),
-                "expectedProfileVersion", 1, "deviceId", UUID.randomUUID().toString())), true));
-        assertEquals(200, t.send("POST", "/learning-contexts/" + ctx + "/activate",
-                json.writeValueAsString(Map.of("bundleDigest", prep.get("bundleDigest"))), true).statusCode());
-        t.refresh();
-        return t;
+        var tokenResp = t.send("POST", "/classroom/pairing-tokens", "{\"suggestedLabel\":\"Reg Tablet\"}", true);
+        assertEquals(201, tokenResp.statusCode(), tokenResp.body());
+        String shortCode = (String) body(tokenResp).get("shortCode");
+        var kiosk = fresh();
+        var pairResp = kiosk.send("POST", "/kiosk/pair",
+                json.writeValueAsString(Map.of("code", shortCode, "deviceId", UUID.randomUUID().toString())), true);
+        assertEquals(200, pairResp.statusCode(), pairResp.body());
+        kiosk.refresh();
+        return kiosk;
     }
 
     private String regBody(String key, String user, String pass, String name) {

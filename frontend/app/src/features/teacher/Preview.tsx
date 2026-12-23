@@ -238,7 +238,9 @@ export function Preview({
         <a
           className="button quiet"
           href={
-            returnTo && /^\/teacher\/students\/[^/?]+\/(handoff|plan)$/.test(returnTo)
+            returnTo &&
+            (/^\/teacher\/students\/[^/?]+(?:\/plan)?$/.test(returnTo) ||
+              returnTo === '/teacher/classroom')
               ? returnTo
               : '/teacher/activities'
           }

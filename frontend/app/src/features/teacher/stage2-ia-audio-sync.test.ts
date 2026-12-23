@@ -5,7 +5,7 @@ import { DeviceSyncStatus } from '../../components/DeviceSyncStatus';
 import { QuickActivityPreview } from '../../components/QuickActivityPreview';
 import { ReportMetrics } from '../../components/ReportMetrics';
 import { TeacherShell } from '../../components/TeacherShell';
-import { AdultHelp } from '../adult/AdultHelp';
+import { KioskAskTeacherCard } from '../learning/KioskChrome';
 import { LearningStage, LearningSupports } from '../learning/LearningStage';
 import { learnerCopy } from '../learning/learner-copy';
 import { DetailContent, QuickContent } from '../reporting/AttemptDetail';
@@ -14,9 +14,7 @@ import { ProfilePanels } from './ProfilePresentation';
 import { StudentEditor } from './StudentEditor';
 import content from '../../mocks/activities.json';
 import fixtures from '../../mocks/fixtures.json';
-import cases from '../../mocks/cases.json';
-import type { Activity, Bundle, DTO, Student } from '../../api/types';
-import type { LocalContext } from '../../storage/database';
+import type { Activity, DTO, Student } from '../../api/types';
 
 const activities = content.activities as Activity[];
 
@@ -62,11 +60,13 @@ describe('Stage 2 Two-Column IA, Unified Sync, Preview Bar, Auto-Audio Speaker, 
         studentId: student.id,
         data: { plan, catalog },
         onEdit: vi.fn(),
+        onAssignTablet: vi.fn(),
       }),
     );
     expect(html).toContain('class="profile-panels profile-columns"');
     expect(html).toContain('Learning supports');
     expect(html).toContain('Next session activities');
+    expect(html).toContain('Assign to tablet');
     expect(html).not.toContain('View progress');
     expect(html).not.toContain('keeps its frozen activities and settings');
   });
@@ -192,20 +192,15 @@ describe('Stage 2 Two-Column IA, Unified Sync, Preview Bar, Auto-Audio Speaker, 
     expect(metricsHtml).not.toContain('not a measure of mastery');
     expect(metricsHtml).not.toContain('adult assistance is unknown');
 
-    const localStub: LocalContext = {
-      info: fixtures.readContext as DTO['ContextInfo'],
-      bundle: fixtures.readBundle as Bundle,
-      ready: true,
-      input: cases.find((entry) => entry.operationId === 'prepareContext')!
-        .request as DTO['PrepareContextRequest'],
-    };
-    const adultHtml = renderToStaticMarkup(
-      createElement(AdultHelp, {
-        local: localStub,
-        session: { mode: 'ANONYMOUS' },
-        onSession: vi.fn(),
+    const askHtml = renderToStaticMarkup(
+      createElement(KioskAskTeacherCard, {
+        locale: 'en',
+        helpRequest: { status: 'OPEN' },
+        busy: false,
+        onContinueLearning: vi.fn(),
       }),
     );
-    expect(adultHtml).not.toContain('Other learning devices stay active');
+    expect(askHtml).toContain('Your teacher has been notified');
+    expect(askHtml).not.toContain('type="password"');
   });
 });

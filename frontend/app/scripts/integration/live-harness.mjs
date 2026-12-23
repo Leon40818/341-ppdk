@@ -84,44 +84,85 @@ export async function openHarness(args, scenario) {
     throw new Error('Scoped browser initialization failed; inspect sanitized evidence.');
   }
   const { browser, context, page } = resources;
-  page.setDefaultTimeout(15000);
   const origins = new Set();
   const attemptWitnesses = new Map();
+  const extraContexts = [];
   let pageErrors = 0;
   let developmentSourceLoaded = false;
-  page.on('pageerror', () => pageErrors++);
-  page.on('request', (request) => {
-    const url = new URL(request.url());
-    origins.add(url.origin);
-    if (url.pathname.startsWith('/src/')) developmentSourceLoaded = true;
-    if (request.method() === 'PUT' && /^\/api\/v1\/attempts\/[a-f0-9-]+$/.test(url.pathname)) {
-      const raw = request.postData();
-      try {
-        const envelope = JSON.parse(raw);
-        if (!attemptWitnesses.has(envelope.attemptId))
-          attemptWitnesses.set(envelope.attemptId, {
-            attemptId: envelope.attemptId,
-            rawBodySha256: hash(raw),
-            fingerprint: evidenceFingerprint(envelope),
-            itemIds: envelope.items.map((item) => item.itemId),
-          });
-      } catch {
-        // Invalid transport probes are classified by their actual HTTP response.
+  function attachTelemetry(targetPage) {
+    targetPage.setDefaultTimeout(15000);
+    targetPage.on('pageerror', () => pageErrors++);
+    targetPage.on('request', (request) => {
+      const url = new URL(request.url());
+      origins.add(url.origin);
+      if (url.pathname.startsWith('/src/')) developmentSourceLoaded = true;
+      if (request.method() === 'PUT' && /^\/api\/v1\/attempts\/[a-f0-9-]+$/.test(url.pathname)) {
+        const raw = request.postData();
+        try {
+          const envelope = JSON.parse(raw);
+          if (!attemptWitnesses.has(envelope.attemptId))
+            attemptWitnesses.set(envelope.attemptId, {
+              attemptId: envelope.attemptId,
+              rawBodySha256: hash(raw),
+              fingerprint: evidenceFingerprint(envelope),
+              itemIds: envelope.items.map((item) => item.itemId),
+            });
+        } catch {
+          // Invalid transport probes are classified by their actual HTTP response.
+        }
       }
-    }
-  });
-  page.on('response', (response) => {
-    const url = new URL(response.url());
-    if (url.origin !== options.browserOrigin || !url.pathname.startsWith('/api/v1/')) return;
-    const request = response.request();
-    result.requests.push({
-      method: request.method(),
-      path: url.pathname,
-      query: url.search,
-      status: response.status(),
-      fromServiceWorker: response.fromServiceWorker(),
     });
-  });
+    targetPage.on('response', (response) => {
+      const url = new URL(response.url());
+      if (url.origin !== options.browserOrigin || !url.pathname.startsWith('/api/v1/')) return;
+      const request = response.request();
+      result.requests.push({
+        method: request.method(),
+        path: url.pathname,
+        query: url.search,
+        status: response.status(),
+        fromServiceWorker: response.fromServiceWorker(),
+      });
+    });
+  }
+  function createCaller(targetPage) {
+    return async (route, { method = 'GET', body, rawBody, etag, csrf = true } = {}) => {
+      if (!route.startsWith('/api/v1/') || route.startsWith('/api/v1/auth/login'))
+        throw new Error('Use scoped API probes; authentication stays in the private UI helper.');
+      return targetPage.evaluate(
+        async ({ route, method, body, rawBody, etag, csrf }) => {
+          const headers = { Accept: 'application/json' };
+          if (method !== 'GET' && csrf) {
+            const tokenResponse = await fetch('/api/v1/auth/csrf', { credentials: 'same-origin' });
+            const token = await tokenResponse.json();
+            headers[token.headerName] = token.token;
+          }
+          if (etag !== undefined) headers['If-Match'] = etag;
+          if (body !== undefined || rawBody !== undefined)
+            headers['Content-Type'] = 'application/json';
+          const response = await fetch(route, {
+            method,
+            credentials: 'same-origin',
+            headers,
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+            ...(rawBody !== undefined ? { body: rawBody } : {}),
+          });
+          const text = response.status === 204 ? '' : await response.text();
+          let content = null;
+          if (text) {
+            try {
+              content = JSON.parse(text);
+            } catch {
+              content = text;
+            }
+          }
+          return { status: response.status, etag: response.headers.get('ETag'), body: content };
+        },
+        { route, method, body, rawBody, etag, csrf },
+      );
+    };
+  }
+  attachTelemetry(page);
   const h = {
     options,
     result,
@@ -131,6 +172,22 @@ export async function openHarness(args, scenario) {
     expect,
     witnessFor(id) {
       return attemptWitnesses.get(id);
+    },
+    async openKioskContext() {
+      const kioskContext = await browser.newContext({ ignoreHTTPSErrors: false });
+      extraContexts.push(kioskContext);
+      const kioskPage = await kioskContext.newPage();
+      attachTelemetry(kioskPage);
+      return {
+        context: kioskContext,
+        page: kioskPage,
+        call: createCaller(kioskPage),
+        async close() {
+          const idx = extraContexts.indexOf(kioskContext);
+          if (idx >= 0) extraContexts.splice(idx, 1);
+          await kioskContext.close();
+        },
+      };
     },
     step(stage) {
       result.stage = stage;
@@ -170,33 +227,7 @@ export async function openHarness(args, scenario) {
       await expect(page).toHaveURL(options.browserOrigin + '/teacher/students');
       await expect(page.getByRole('heading', { name: 'Students', exact: true })).toBeVisible();
     },
-    async call(route, { method = 'GET', body, rawBody, etag, csrf = true } = {}) {
-      if (!route.startsWith('/api/v1/') || route.startsWith('/api/v1/auth/login'))
-        throw new Error('Use scoped API probes; authentication stays in the private UI helper.');
-      return page.evaluate(
-        async ({ route, method, body, rawBody, etag, csrf }) => {
-          const headers = { Accept: 'application/json' };
-          if (method !== 'GET' && csrf) {
-            const tokenResponse = await fetch('/api/v1/auth/csrf', { credentials: 'same-origin' });
-            const token = await tokenResponse.json();
-            headers[token.headerName] = token.token;
-          }
-          if (etag !== undefined) headers['If-Match'] = etag;
-          if (body !== undefined || rawBody !== undefined)
-            headers['Content-Type'] = 'application/json';
-          const response = await fetch(route, {
-            method,
-            credentials: 'same-origin',
-            headers,
-            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-            ...(rawBody !== undefined ? { body: rawBody } : {}),
-          });
-          const content = response.status === 204 ? null : await response.json();
-          return { status: response.status, etag: response.headers.get('ETag'), body: content };
-        },
-        { route, method, body, rawBody, etag, csrf },
-      );
-    },
+    call: createCaller(page),
     async finish() {
       h.check('All controlled interception callbacks completed safely', !result.asyncFailure);
       h.check('No page execution errors', pageErrors === 0);
@@ -213,6 +244,9 @@ export async function openHarness(args, scenario) {
       result.stage = 'completed';
     },
     async close() {
+      for (const extra of extraContexts.splice(0)) {
+        await extra.close().catch(() => {});
+      }
       result.attemptWitnesses = [...attemptWitnesses.values()];
       return finishSession(resources, result, (final) => {
         fs.writeFileSync(options.output, JSON.stringify(final, null, 2) + '\n', { flag: 'wx' });

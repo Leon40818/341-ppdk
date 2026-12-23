@@ -1,3 +1,4 @@
+import { isMock } from '../config/runtime';
 import { realmName } from './realm';
 import type { Bundle, DTO, Receipt } from '../api/types';
 import type { Draft } from '../features/learning/draft';
@@ -17,7 +18,7 @@ export type LocalContext = {
   closeUnknown?: boolean;
   info: DTO['ContextInfo'];
   bundle: Bundle;
-  input: DTO['PrepareContextRequest'];
+  deviceId?: string;
   ready: boolean;
 };
 export type QueueEntry = {
@@ -136,7 +137,15 @@ export async function writeLocal(entries: RecordValue[]) {
   });
 }
 export const saveLocal = (key: string, value: unknown) => writeLocal([{ key, value }]);
+const MOCK_TAB_DEVICE_KEY = 'ppdk.mock-device-id.v1';
 export async function deviceId() {
+  if (isMock && typeof sessionStorage !== 'undefined') {
+    const existingTabId = sessionStorage.getItem(MOCK_TAB_DEVICE_KEY);
+    if (existingTabId) return existingTabId;
+    const createdTabId = crypto.randomUUID();
+    sessionStorage.setItem(MOCK_TAB_DEVICE_KEY, createdTabId);
+    return createdTabId;
+  }
   return navigator.locks.request(realmName('ppdk.device-id'), async () => {
     const existing = await readLocal<string>('device-id');
     if (existing) return existing;

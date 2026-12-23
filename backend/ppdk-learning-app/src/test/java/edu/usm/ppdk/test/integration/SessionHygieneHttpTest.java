@@ -2,6 +2,7 @@ package edu.usm.ppdk.test.integration;
 
 import edu.usm.ppdk.Application;
 import edu.usm.ppdk.api.dto.TeacherSeedRequestDTO;
+import edu.usm.ppdk.cases.classroom.IClassroomCase;
 import edu.usm.ppdk.cases.identity.IIdentityCase;
 import edu.usm.ppdk.cases.identity.IIdentitySeedCase;
 import edu.usm.ppdk.config.SessionCleanupConfiguration;
@@ -58,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SessionHygieneHttpTest {
     @LocalServerPort int port;
     @Autowired IIdentityCase identityCase;
+    @Autowired IClassroomCase classroomCase;
     @Autowired IIdentitySeedCase identitySeeds;
     @Autowired SessionCleanupConfiguration cleanupConfig;
     @Autowired ICredentialPort credentials;
@@ -168,12 +170,89 @@ class SessionHygieneHttpTest {
         }
     }
 
+    @Test void classroomCleanupDeletesOnlyUnconsumedExpiredPairingTokensAndResolvedHelpOver7Days() throws Exception {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        UUID classroomDeviceId = UUID.randomUUID();
+        try (var c = database.getConnection();
+             var ps = c.prepareStatement("INSERT INTO classroom_device(id,owner_teacher_id,device_id,label,status,version,paired_at,last_seen_at) VALUES (?,?,?,'Cleanup Tablet','PAIRED',1,?,?)")) {
+            ps.setObject(1, classroomDeviceId);
+            ps.setObject(2, teacherId);
+            ps.setObject(3, UUID.randomUUID());
+            ps.setTimestamp(4, Timestamp.from(now));
+            ps.setTimestamp(5, Timestamp.from(now));
+            assertEquals(1, ps.executeUpdate());
+        }
+
+        UUID expiredUnconsumedToken = insertPairingToken(now.minus(Duration.ofHours(30)), now.minus(Duration.ofHours(29)), null, null);
+        UUID expiredConsumedToken = insertPairingToken(now.minus(Duration.ofHours(30)), now.minus(Duration.ofHours(29)), now.minus(Duration.ofHours(29).plusMinutes(5)), classroomDeviceId);
+        UUID activeUnconsumedToken = insertPairingToken(now.minus(Duration.ofMinutes(1)), now.plus(Duration.ofMinutes(9)), null, null);
+
+        while (classroomCase.purgeExpiredUnconsumedPairingTokens(Duration.ofHours(24), 1000) > 0) {
+            // drain expired unconsumed tokens
+        }
+        assertEquals(0L, scalar("SELECT count(*) FROM device_pairing_token WHERE id='" + expiredUnconsumedToken + "'::uuid"));
+        assertEquals(1L, scalar("SELECT count(*) FROM device_pairing_token WHERE id='" + expiredConsumedToken + "'::uuid"),
+                "Consumed historical pairing tokens must remain for audit");
+        assertEquals(1L, scalar("SELECT count(*) FROM device_pairing_token WHERE id='" + activeUnconsumedToken + "'::uuid"));
+
+        UUID oldResolvedHelp = insertHelpRequest(classroomDeviceId, "RESOLVED", now.minus(Duration.ofDays(9)), now.minus(Duration.ofDays(8)));
+        UUID recentResolvedHelp = insertHelpRequest(classroomDeviceId, "RESOLVED", now.minus(Duration.ofDays(3)), now.minus(Duration.ofDays(2)));
+        UUID openHelp = insertHelpRequest(classroomDeviceId, "OPEN", now.minus(Duration.ofDays(10)), null);
+
+        while (classroomCase.purgeResolvedHelpRequests(Duration.ofDays(7), 1000) > 0) {
+            // drain >7d resolved help requests
+        }
+        assertEquals(0L, scalar("SELECT count(*) FROM device_help_request WHERE id='" + oldResolvedHelp + "'::uuid"));
+        assertEquals(1L, scalar("SELECT count(*) FROM device_help_request WHERE id='" + recentResolvedHelp + "'::uuid"));
+        assertEquals(1L, scalar("SELECT count(*) FROM device_help_request WHERE id='" + openHelp + "'::uuid"));
+    }
+
+    private UUID insertPairingToken(Instant createdAt, Instant expiresAt, Instant consumedAt, UUID consumedDeviceId) throws Exception {
+        UUID id = UUID.randomUUID();
+        String tokenHash = credentials.hash(credentials.generate());
+        String shortHash = credentials.hash(credentials.generate());
+        try (var c = database.getConnection();
+             var ps = c.prepareStatement("INSERT INTO device_pairing_token(id,owner_teacher_id,token_hash,short_code_hash,created_at,expires_at,consumed_at,consumed_device_id) VALUES (?,?,?,?,?,?,?,?)")) {
+            ps.setObject(1, id);
+            ps.setObject(2, teacherId);
+            ps.setString(3, tokenHash);
+            ps.setString(4, shortHash);
+            ps.setTimestamp(5, Timestamp.from(createdAt));
+            ps.setTimestamp(6, Timestamp.from(expiresAt));
+            if (consumedAt == null) {
+                ps.setNull(7, java.sql.Types.TIMESTAMP);
+                ps.setNull(8, java.sql.Types.OTHER);
+            } else {
+                ps.setTimestamp(7, Timestamp.from(consumedAt));
+                ps.setObject(8, consumedDeviceId);
+            }
+            assertEquals(1, ps.executeUpdate());
+        }
+        return id;
+    }
+
+    private UUID insertHelpRequest(UUID classroomDeviceId, String status, Instant requestedAt, Instant resolvedAt) throws Exception {
+        UUID id = UUID.randomUUID();
+        try (var c = database.getConnection();
+             var ps = c.prepareStatement("INSERT INTO device_help_request(id,owner_teacher_id,classroom_device_id,status,reason,requested_at,resolved_at) VALUES (?,?,?,?,'learner_button',?,?)")) {
+            ps.setObject(1, id);
+            ps.setObject(2, teacherId);
+            ps.setObject(3, classroomDeviceId);
+            ps.setString(4, status);
+            ps.setTimestamp(5, Timestamp.from(requestedAt));
+            if (resolvedAt == null) ps.setNull(6, java.sql.Types.TIMESTAMP);
+            else ps.setTimestamp(6, Timestamp.from(resolvedAt));
+            assertEquals(1, ps.executeUpdate());
+        }
+        return id;
+    }
+
     private UUID insertSession(Instant createdAt, Instant expiresAt, Instant revokedAt) throws Exception {
         UUID id = UUID.randomUUID();
         String hash = credentials.hash(credentials.generate());
         String csrf = credentials.generate();
         try (var c = database.getConnection();
-             var ps = c.prepareStatement("INSERT INTO browser_session(id,credential_hash,mode,teacher_id,context_id,csrf_secret,created_at,last_seen_at,expires_at,revoked_at) VALUES (?,?,?,?,NULL,?,?,?,?,?)")) {
+             var ps = c.prepareStatement("INSERT INTO browser_session(id,credential_hash,mode,teacher_id,kiosk_device_id,csrf_secret,created_at,last_seen_at,expires_at,revoked_at) VALUES (?,?,?,?,NULL,?,?,?,?,?)")) {
             ps.setObject(1, id);
             ps.setString(2, hash);
             ps.setString(3, "TEACHER");

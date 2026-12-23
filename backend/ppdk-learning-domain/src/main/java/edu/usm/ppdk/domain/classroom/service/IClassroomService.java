@@ -1,0 +1,55 @@
+package edu.usm.ppdk.domain.classroom.service;
+
+import edu.usm.ppdk.domain.classroom.model.aggregate.ClassroomDeviceAggregate;
+import edu.usm.ppdk.domain.classroom.model.aggregate.DevicePairingTokenAggregate;
+import edu.usm.ppdk.domain.classroom.model.aggregate.HelpRequestAggregate;
+import edu.usm.ppdk.domain.classroom.model.valobj.ClassroomDeviceWithStateVO;
+import edu.usm.ppdk.domain.classroom.model.valobj.DeviceLabelVO;
+import edu.usm.ppdk.domain.classroom.model.valobj.DeviceLiveStateVO;
+import edu.usm.ppdk.domain.classroom.model.valobj.HelpReasonVO;
+import edu.usm.ppdk.domain.classroom.model.valobj.IssuedPairingInvitationVO;
+import edu.usm.ppdk.types.common.ClassroomDeviceId;
+import edu.usm.ppdk.types.common.ContextId;
+import edu.usm.ppdk.types.common.HelpRequestId;
+import edu.usm.ppdk.types.common.PairingTokenId;
+import edu.usm.ppdk.types.common.StudentId;
+import edu.usm.ppdk.types.common.TeacherId;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface IClassroomService {
+    int maxPairedDevices();
+    IssuedPairingInvitationVO issuePairingToken(TeacherId ownerTeacherId, String suggestedLabel);
+    void revokePairingToken(TeacherId ownerTeacherId, PairingTokenId tokenId);
+    DevicePairingTokenAggregate lockAndValidatePairingCode(String rawCode);
+    void redeemPairingToken(DevicePairingTokenAggregate lockedToken, ClassroomDeviceId deviceId);
+    DeviceLabelVO resolvePairLabel(TeacherId ownerTeacherId, String requestedLabel, DeviceLabelVO suggestedLabel);
+    ClassroomDeviceAggregate pairNewDevice(TeacherId ownerTeacherId, UUID browserDeviceId, DeviceLabelVO label);
+    Optional<ClassroomDeviceAggregate> findDevice(ClassroomDeviceId id, boolean lock);
+    ClassroomDeviceAggregate requireOwnedPairedDevice(TeacherId ownerTeacherId, ClassroomDeviceId id, boolean lock);
+    ClassroomDeviceAggregate requirePairedKioskDevice(ClassroomDeviceId id, boolean lock);
+    Optional<ClassroomDeviceAggregate> findPairedByBrowserDeviceId(UUID browserDeviceId, boolean lock);
+    Optional<ClassroomDeviceAggregate> findByCurrentContextId(ContextId contextId, boolean lock);
+    Optional<ClassroomDeviceAggregate> findByCurrentStudentId(StudentId studentId);
+    List<ClassroomDeviceWithStateVO> listPairedDevices(TeacherId ownerTeacherId);
+    ClassroomDeviceWithStateVO requireDeviceWithState(ClassroomDeviceId id);
+    ClassroomDeviceAggregate assignDevice(ClassroomDeviceAggregate lockedDevice, ContextId contextId, StudentId studentId);
+    ClassroomDeviceAggregate requestDeviceRelease(ClassroomDeviceAggregate lockedDevice);
+    ClassroomDeviceAggregate completeDeviceRelease(ClassroomDeviceAggregate lockedDevice);
+    ClassroomDeviceAggregate renameDevice(ClassroomDeviceAggregate lockedDevice, String rawLabel, long expectedVersion);
+    ClassroomDeviceAggregate unpairDevice(ClassroomDeviceAggregate lockedDevice);
+    void touchDeviceLastSeen(ClassroomDeviceAggregate device);
+    DeviceLiveStateVO upsertLiveState(ClassroomDeviceAggregate device, DeviceLiveStateVO state);
+    Optional<DeviceLiveStateVO> findLiveState(ClassroomDeviceId deviceId);
+    void clearLiveState(ClassroomDeviceId deviceId);
+    HelpRequestAggregate openOrGetHelpRequest(ClassroomDeviceAggregate device, HelpReasonVO reason);
+    Optional<HelpRequestAggregate> findActiveHelpRequest(ClassroomDeviceId deviceId, boolean lock);
+    List<HelpRequestAggregate> listActiveHelpRequests(TeacherId ownerTeacherId);
+    HelpRequestAggregate acknowledgeHelpRequest(TeacherId ownerTeacherId, HelpRequestId helpRequestId);
+    HelpRequestAggregate resolveHelpRequestByTeacher(TeacherId ownerTeacherId, HelpRequestId helpRequestId);
+    Optional<HelpRequestAggregate> resolveActiveHelpRequestOnDevice(ClassroomDeviceId deviceId);
+    int purgeExpiredUnconsumedTokens(Duration retention, int batchSize);
+    int purgeResolvedHelpRequests(Duration retention, int batchSize);
+}

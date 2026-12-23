@@ -10,6 +10,7 @@ import java.time.Instant;
 public interface IIdentityDao {
     TeacherAccountPO findTeacher(@Param("username") String username);
     TeacherAccountPO findTeacherById(@Param("id") String id);
+    String lockTeacherForPairing(@Param("id") String id);
     int insertTeacher(@Param("account") TeacherAccountPO account, @Param("createdAt") Instant createdAt);
     String findSystemSecret(@Param("name") String name);
     int insertSystemSecretIfAbsent(@Param("name") String name, @Param("secretHash") String secretHash, @Param("updatedAt") Instant updatedAt);
@@ -18,6 +19,6 @@ public interface IIdentityDao {
     int insertSession(BrowserSessionPO session);
     int updateSession(BrowserSessionPO session);
     int touchSessionIfStale(@Param("id") String id, @Param("lastSeenAt") Instant lastSeenAt, @Param("staleBefore") Instant staleBefore);
-    int revokeActiveLearnerSessions(@Param("contextId") String contextId, @Param("revokedAt") Instant revokedAt);
+    int revokeActiveKioskSessions(@Param("kioskDeviceId") String kioskDeviceId, @Param("revokedAt") Instant revokedAt);
     int deleteExpiredOrRevokedSessions(@Param("now") Instant now, @Param("cutoff") Instant cutoff, @Param("limit") int limit);
 }

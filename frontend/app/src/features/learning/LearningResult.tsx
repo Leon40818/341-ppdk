@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PageFrame } from '../../components/PageFrame';
 import { Button } from '../../components/Button';
 import { Icon, Notice } from '../../components/ui';
+import type { DTO } from '../../api/types';
 import {
   allLocal,
   deviceId,
@@ -9,7 +10,6 @@ import {
   saveDraft,
   type LocalContext,
 } from '../../storage/database';
-import { beginAdultHelp } from '../../storage/session-handover';
 import { useSavedResult } from './useSavedResult';
 import { Artwork } from '../../components/Artwork';
 import { navigate } from '../../routes/navigation';
@@ -21,8 +21,21 @@ import { primeAudioGesture } from '../../media/audio';
 import { learnerCopy, resolveBundleLocale } from './learner-copy';
 import { useOnline } from '../../routes/useOnline';
 import { SoundToggle, useSound } from './useSound';
+import type { TelemetrySnapshotInput } from './useKioskTelemetry';
 
-export function LearningResult({ attemptId, local }: { attemptId: string; local: LocalContext }) {
+export function LearningResult({
+  attemptId,
+  local,
+  topChrome,
+  onAskTeacher,
+  onTelemetry,
+}: {
+  attemptId: string;
+  local: LocalContext;
+  topChrome?: ReactNode;
+  onAskTeacher?: (reason: DTO['CreateHelpRequest']['reason']) => Promise<void>;
+  onTelemetry?: (snapshot: TelemetrySnapshotInput) => void;
+}) {
   const result = useSavedResult(attemptId, local);
   const activity = result.data
     ? local.bundle.activities.find(
@@ -34,6 +47,7 @@ export function LearningResult({ attemptId, local }: { attemptId: string; local:
   const copy = learnerCopy(resolveBundleLocale(local.bundle, activity?.locale));
   return (
     <PageFrame className="learner-main" lang={copy.lang}>
+      {topChrome}
       <section className="centered-task learning-result">
         {result.loading && <p role="status">{copy.result.opening}</p>}
         {result.error && (
@@ -45,7 +59,14 @@ export function LearningResult({ attemptId, local }: { attemptId: string; local:
           </>
         )}
         {result.data && (
-          <SavedResultContent data={result.data} attemptId={attemptId} local={local} copy={copy} />
+          <SavedResultContent
+            data={result.data}
+            attemptId={attemptId}
+            local={local}
+            copy={copy}
+            onAskTeacher={onAskTeacher}
+            onTelemetry={onTelemetry}
+          />
         )}
       </section>
     </PageFrame>
@@ -57,11 +78,15 @@ function SavedResultContent({
   attemptId,
   local,
   copy,
+  onAskTeacher,
+  onTelemetry,
 }: {
   data: NonNullable<ReturnType<typeof useSavedResult>['data']>;
   attemptId: string;
   local: LocalContext;
   copy: ReturnType<typeof learnerCopy>;
+  onAskTeacher?: (reason: DTO['CreateHelpRequest']['reason']) => Promise<void>;
+  onTelemetry?: (snapshot: TelemetrySnapshotInput) => void;
 }) {
   const drafts = useQuery('result-plan:' + attemptId, () => allLocal<Draft>('draft:'));
   const plan = orderedPlan(local.bundle, drafts.data ?? []);
@@ -87,20 +112,49 @@ function SavedResultContent({
   useEffect(() => {
     document.querySelector<HTMLElement>('.learning-result h1')?.focus();
   }, [attemptId, resting]);
+  useEffect(() => {
+    if (!onTelemetry) return;
+    onTelemetry({
+      screen: resting ? 'BREAK' : 'RESULT',
+      contextId: local.info.contextId,
+      activityId: data.queued.envelope.activityId,
+      activityVersion: data.queued.envelope.activityVersion,
+      attemptId,
+      itemIndex: null,
+      itemCount: data.derived.counts.plannedItems,
+      displaySeed: null,
+      stage: null,
+      planActivityStates: null,
+      resultSummary: {
+        state,
+        rewardKind: data.derived.rewardKind ?? null,
+        skippedItems: data.derived.counts.skippedItems,
+        resting,
+      },
+    });
+  }, [
+    attemptId,
+    data.derived.counts.plannedItems,
+    data.derived.counts.skippedItems,
+    data.derived.rewardKind,
+    data.queued.envelope.activityId,
+    data.queued.envelope.activityVersion,
+    local.info.contextId,
+    onTelemetry,
+    resting,
+    state,
+  ]);
   async function teacher() {
     if (writing.current) return;
     writing.current = true;
     setBusy(true);
     setError('');
     try {
-      await beginAdultHelp(local, {
-        originReason: next || plan.active ? 'result' : 'all_ended',
-        returnPath: '/learn/result/' + attemptId,
-        activityId: data.queued.envelope.activityId,
-        activityTitle: data.queued.title,
-      });
+      if (onAskTeacher) {
+        await onAskTeacher(next || plan.active ? 'result' : 'all_ended');
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Ask teacher could not open. Try again.');
+      setError(e instanceof Error ? e.message : 'Ask teacher could not send. Try again.');
     } finally {
       writing.current = false;
       setBusy(false);
@@ -114,7 +168,8 @@ function SavedResultContent({
     setError('');
     try {
       await probeStorage();
-      candidate.current ??= createDraft(local.bundle, next, await deviceId());
+      const resolvedDeviceId = local.deviceId ?? (await deviceId());
+      candidate.current ??= createDraft(local.bundle, next, resolvedDeviceId);
       await saveDraft(candidate.current, local);
       markFreshAttempt(candidate.current.envelope.attemptId);
       navigate('/learn/attempt/' + candidate.current.envelope.attemptId);

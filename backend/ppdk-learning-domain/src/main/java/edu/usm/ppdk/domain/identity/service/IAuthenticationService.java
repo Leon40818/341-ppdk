@@ -8,4 +8,5 @@ import java.util.Optional;
 public interface IAuthenticationService {
     TeacherId authenticate(UsernameVO username, String password);
     Optional<TeacherAccountEntity> findTeacher(TeacherId id);
+    void lockTeacherForPairing(TeacherId id);
 }

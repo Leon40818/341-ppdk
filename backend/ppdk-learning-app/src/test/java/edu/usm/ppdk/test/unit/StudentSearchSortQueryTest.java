@@ -16,7 +16,7 @@ import edu.usm.ppdk.infrastructure.dao.po.StudentProfilePO;
 import edu.usm.ppdk.trigger.http.ApiProblems;
 import edu.usm.ppdk.trigger.http.SessionCookies;
 import edu.usm.ppdk.trigger.http.StudentController;
-import edu.usm.ppdk.types.common.ContextId;
+import edu.usm.ppdk.types.common.ClassroomDeviceId;
 import edu.usm.ppdk.types.common.TeacherId;
 import edu.usm.ppdk.types.exception.BusinessException;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
@@ -243,7 +243,7 @@ class StudentSearchSortQueryTest {
             @Override public void insert(BrowserSessionAggregate session) { }
             @Override public void update(BrowserSessionAggregate session) { }
             @Override public void touchIfStale(UUID id, Instant lastSeenAt, Instant staleBefore) { }
-            @Override public int revokeActiveLearnerSessions(ContextId contextId, Instant revokedAt) { return 0; }
+            @Override public int revokeActiveKioskSessions(ClassroomDeviceId kioskDeviceId, Instant revokedAt) { return 0; }
             @Override public int deleteExpiredOrRevokedBefore(Instant now, Instant cutoff, int limit) { return 0; }
         };
         SessionServiceImpl sessionService = new SessionServiceImpl(sessionRepo, credentials, clock);

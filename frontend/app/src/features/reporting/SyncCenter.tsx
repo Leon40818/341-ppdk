@@ -13,7 +13,7 @@ import {
   type LocalContext,
   type QueueEntry,
 } from '../../storage/database';
-import { closeLearningContext, reconcileClosedContext } from '../../storage/session-handover';
+import { reconcileClosedContext, settleContextDrafts } from '../../storage/session-handover';
 import { retryOwnedQueue } from '../../storage/queue-commands';
 import { formatTime } from './filters';
 import {
@@ -183,19 +183,34 @@ function useHandoverClosure({
     setBusy(true);
     setError('');
     try {
-      await closeLearningContext(closing, current);
+      await settleContextDrafts(closing, current);
       if (!current()) return;
+      const info = await api.context(closing.info.contextId);
+      if (!current()) return;
+      if (info.status === 'CLOSED') {
+        await reconcileClosedContext(closing, info, current);
+        if (!current()) return;
+        setClosing(undefined);
+        setClosureUnknown(false);
+        reload();
+        return;
+      }
+      await saveLocal('context:' + closing.info.contextId, {
+        ...closing,
+        info,
+        closeUnknown: false,
+      });
       setClosing(undefined);
       setClosureUnknown(false);
       reload();
+      setError(
+        'Saved drafts are sealed locally. Use End & release in Classroom to close active tablet sessions.',
+      );
     } catch (e) {
       if (!current()) return;
       setClosureUnknown(true);
       const detail = e instanceof Error ? e.message : 'The original records are kept.';
-      setError(
-        'Session ending is unconfirmed. Original records are kept. Check this same session before retrying. ' +
-          detail,
-      );
+      setError('Session check is unconfirmed. Original records are kept. ' + detail);
     } finally {
       setBusy(false);
     }
@@ -561,11 +576,8 @@ function KnownHandovers({ data, controller }: { data: SyncDataValue; controller:
                 {local.bundle.activities.length === 1 ? 'activity' : 'activities'}
               </p>
             </div>
-            <a
-              className="button secondary"
-              href={`/teacher/students/${local.info.studentId}/handoff`}
-            >
-              Resume original session
+            <a className="button secondary" href="/teacher/classroom">
+              Open Classroom
             </a>
             <Button
               variant="quiet"
@@ -575,7 +587,7 @@ function KnownHandovers({ data, controller }: { data: SyncDataValue; controller:
                 setError('');
               }}
             >
-              Close known session
+              Reconcile local session
             </Button>
           </article>
         ))}

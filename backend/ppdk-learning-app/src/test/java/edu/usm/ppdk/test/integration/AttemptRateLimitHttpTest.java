@@ -103,15 +103,22 @@ class AttemptRateLimitHttpTest {
         assertEquals(200, plan.statusCode());
         String contextId = UUID.randomUUID().toString();
         String deviceId = UUID.randomUUID().toString();
-        var prepared = state.send("POST", "/learning-contexts",
-                json.writeValueAsString(Map.of("contextId", contextId, "studentId", studentId,
-                        "planRevisionId", body(plan).get("revisionId"), "expectedProfileVersion", 1, "deviceId", deviceId)),
-                null, true);
-        assertEquals(201, prepared.statusCode());
-        String digest = (String) body(prepared).get("bundleDigest");
-        assertEquals(200, state.send("POST", "/learning-contexts/" + contextId + "/activate",
+        var tokenResp = state.send("POST", "/classroom/pairing-tokens", "{\"suggestedLabel\":\"Flush Tablet\"}", null, true);
+        assertEquals(201, tokenResp.statusCode(), tokenResp.body());
+        var kiosk = new State();
+        kiosk.csrf = (String) body(kiosk.send("GET", "/auth/csrf", null, null, false)).get("token");
+        var pairResp = kiosk.send("POST", "/kiosk/pair",
+                json.writeValueAsString(Map.of("code", body(tokenResp).get("shortCode"), "deviceId", deviceId)), null, true);
+        assertEquals(200, pairResp.statusCode(), pairResp.body());
+        kiosk.csrf = (String) body(kiosk.send("GET", "/auth/csrf", null, null, false)).get("token");
+        String classroomDeviceId = (String) body(pairResp).get("classroomDeviceId");
+
+        var assigned = state.send("POST", "/classroom/devices/" + classroomDeviceId + "/assign",
+                json.writeValueAsString(Map.of("studentId", studentId, "contextId", contextId)), null, true);
+        assertEquals(201, assigned.statusCode(), assigned.body());
+        String digest = (String) ((Map<?, ?>) body(assigned).get("context")).get("bundleDigest");
+        assertEquals(200, kiosk.send("POST", "/kiosk/contexts/" + contextId + "/activate",
                 json.writeValueAsString(Map.of("bundleDigest", digest)), null, true).statusCode());
-        state.csrf = (String) body(state.send("GET", "/auth/csrf", null, null, false)).get("token");
 
         for (int i = 0; i < 50; i++) {
             Map<String, Object> payload = json.readValue(json.writeValueAsString(goldenRequest), Map.class);
@@ -119,7 +126,7 @@ class AttemptRateLimitHttpTest {
             payload.put("attemptId", attemptId);
             payload.put("contextId", contextId);
             payload.put("deviceId", deviceId);
-            var response = state.send("PUT", "/attempts/" + attemptId, json.writeValueAsString(payload), null, true);
+            var response = kiosk.send("PUT", "/attempts/" + attemptId, json.writeValueAsString(payload), null, true);
             assertEquals(201, response.statusCode(), "Offline flush item #" + (i + 1) + " must not trigger 429: " + response.body());
         }
 
@@ -128,7 +135,7 @@ class AttemptRateLimitHttpTest {
         extra.put("attemptId", extraId);
         extra.put("contextId", contextId);
         extra.put("deviceId", deviceId);
-        var limited = state.send("PUT", "/attempts/" + extraId, json.writeValueAsString(extra), null, true);
+        var limited = kiosk.send("PUT", "/attempts/" + extraId, json.writeValueAsString(extra), null, true);
         assertEquals(429, limited.statusCode(), limited.body());
         assertEquals("RATE_LIMITED", body(limited).get("code"));
         assertEquals("application/problem+json", limited.headers().firstValue("Content-Type").orElseThrow());

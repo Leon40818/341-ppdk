@@ -24,14 +24,14 @@ export const defaultPauseGateCopy: PauseGateCopy = {
   pauseBody: 'Take your time. Continue when you are ready.',
   stopTitle: 'Stop this activity?',
   stopBody: 'What you did is kept. This activity will end early.',
-  teacherTitle: 'An adult needs to sign in',
+  teacherTitle: 'Ask your teacher for help',
   continueLearning: 'Continue learning',
   askTeacher: 'Ask teacher',
   stopThisActivity: 'Stop this activity',
   keepLearning: 'Keep learning',
   stopActivity: 'Stop activity',
   stayHere: 'Stay here',
-  onlineRequired: 'Online sign in is needed. This learning session stays open.',
+  onlineRequired: 'Classroom Wi-Fi is needed to notify your teacher. Your work stays saved.',
 };
 type Props = {
   panel: PausePanel;

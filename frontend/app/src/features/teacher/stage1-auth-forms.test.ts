@@ -10,14 +10,10 @@ import { Dialog } from '../../components/primitives/overlays';
 import { ReportFilter } from '../../components/ReportFilter';
 import { defaultFilter } from '../reporting/filters';
 import { AttemptDetail } from '../reporting/AttemptDetail';
-import { AdultHelp } from '../adult/AdultHelp';
+import { PairDevice } from '../learning/PairDevice';
 import { Login } from './Login';
 import { REGISTER_FIELD_ORDER, Register, validateRegisterField } from './Register';
 import { StudentEditor } from './StudentEditor';
-import fixtures from '../../mocks/fixtures.json';
-import cases from '../../mocks/cases.json';
-import type { Bundle, DTO } from '../../api/types';
-import type { LocalContext } from '../../storage/database';
 
 describe('Stage 1 Auth, Form Primitives, Modal Migration, and SW v2', () => {
   beforeEach(() => {
@@ -85,7 +81,7 @@ describe('Stage 1 Auth, Form Primitives, Modal Migration, and SW v2', () => {
     expect(html).toContain('Enter your password.');
   });
 
-  it('Login, Register, AdultHelp, StudentEditor, and ReportFilter enforce noValidate and shared-device hygiene', () => {
+  it('Login, Register, PairDevice, StudentEditor, and ReportFilter enforce noValidate and shared-device hygiene', () => {
     const loginHtml = renderToStaticMarkup(createElement(Login, { onSession: vi.fn() }));
     expect(loginHtml).toContain('noValidate=""');
     expect(loginHtml).toContain('name="ppdk-teacher-account"');
@@ -122,25 +118,16 @@ describe('Stage 1 Auth, Form Primitives, Modal Migration, and SW v2', () => {
     expect(registerHtml).toContain('aria-label="Show password"');
     expect(registerHtml).toContain('aria-label="Show confirm password"');
 
-    const localStub: LocalContext = {
-      info: fixtures.readContext as DTO['ContextInfo'],
-      bundle: fixtures.readBundle as Bundle,
-      ready: true,
-      input: cases.find((entry) => entry.operationId === 'prepareContext')!
-        .request as DTO['PrepareContextRequest'],
-    };
-    const adultHtml = renderToStaticMarkup(
-      createElement(AdultHelp, {
-        local: localStub,
+    const pairHtml = renderToStaticMarkup(
+      createElement(PairDevice, {
         session: { mode: 'ANONYMOUS' },
         onSession: vi.fn(),
       }),
     );
-    expect(adultHtml).toContain('noValidate=""');
-    expect(adultHtml).toContain('name="adult-verify-id"');
-    expect(adultHtml).toContain('name="adult-verify-secret"');
-    expect(adultHtml).toContain('paste is disabled on shared devices');
-    expect(adultHtml).not.toContain('password-toggle-row');
+    expect(pairHtml).toContain('noValidate=""');
+    expect(pairHtml).toContain('Pair student tablet');
+    expect(pairHtml).toContain('autoComplete="off"');
+    expect(pairHtml).not.toContain('type="password"');
 
     const filterHtml = renderToStaticMarkup(
       createElement(ReportFilter, {
@@ -288,5 +275,39 @@ describe('Stage 1 Auth, Form Primitives, Modal Migration, and SW v2', () => {
     expect(res.status).toBe(200);
     expect(cacheBuckets.has('ppdk.app-shell.v2')).toBe(true);
     expect(cacheBuckets.get('ppdk.app-shell.v2')!.has('/index.html')).toBe(true);
+
+    // /pair is also served as an offline-capable app shell route, while /api/v1/**/events bypasses SW interception.
+    let pairResponsePromise: Promise<Response> | undefined;
+    listeners.get('fetch')!({
+      request: {
+        url: 'https://localhost:43429/pair?code=K7M-4PX',
+        mode: 'navigate',
+        method: 'GET',
+        cache: 'default',
+      },
+      stopImmediatePropagation() {},
+      respondWith(promise: Promise<Response>) {
+        pairResponsePromise = promise;
+      },
+    });
+    expect(pairResponsePromise).toBeDefined();
+    expect((await pairResponsePromise!).status).toBe(200);
+
+    let sseIntercepted = false;
+    listeners.get('fetch')!({
+      request: {
+        url: 'https://localhost:43429/api/v1/classroom/events',
+        mode: 'cors',
+        method: 'GET',
+        cache: 'no-store',
+      },
+      stopImmediatePropagation() {
+        sseIntercepted = true;
+      },
+      respondWith() {
+        sseIntercepted = true;
+      },
+    });
+    expect(sseIntercepted).toBe(false);
   });
 });

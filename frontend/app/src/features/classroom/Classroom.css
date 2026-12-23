@@ -1,0 +1,563 @@
+/* Classroom v2 Multi-Device Kiosk, Supervision Wall, Help Strip & Silent Observer */
+
+/* TeacherShell Help Badge & Persistent Top Help Alert Strip */
+.nav-help-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  margin-inline-start: 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.classroom-help-strip {
+  background: var(--warning-surface);
+  color: var(--text);
+  border-bottom: 2px solid var(--warning);
+  padding: var(--space-8) var(--page-gutter);
+}
+
+.classroom-help-strip.is-acknowledged {
+  background: var(--info-surface);
+  border-bottom-color: var(--info);
+}
+
+.classroom-help-strip-inner {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.classroom-help-strip-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.classroom-help-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.classroom-help-more {
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.classroom-help-error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* Copy Button Accessible Live Bubble (modern-web-guidance copy-button) */
+.copy-feedback-host {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.copy-status-bubble {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--success);
+  opacity: 1;
+  min-width: 1px;
+  transition: opacity var(--motion-status-ms) ease-out;
+}
+
+.copy-status-bubble:empty {
+  opacity: 0;
+}
+
+/* Kiosk Pairing, Standby, Bilingual Ask Teacher & 3s Corner Badge */
+.kiosk-pair-panel {
+  max-width: 580px;
+  margin: var(--space-24) auto;
+  display: grid;
+  gap: var(--space-24);
+}
+
+.kiosk-pair-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-16);
+}
+
+.kiosk-pair-header h1 {
+  margin: 0 0 var(--space-4);
+}
+
+.kiosk-pair-header p {
+  margin: 0;
+}
+
+.kiosk-pair-code-input {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.kiosk-corner-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-12);
+}
+
+.kiosk-tablet-badge {
+  appearance: none;
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.kiosk-tablet-badge:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+.kiosk-status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.kiosk-status-dot.is-online {
+  background: var(--success);
+}
+
+.kiosk-status-dot.is-offline {
+  background: var(--warning);
+}
+
+.kiosk-offline-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--warning-surface);
+  color: var(--warning);
+  font-size: 0.75rem;
+}
+
+.kiosk-hold-track {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  height: 3px;
+  background: transparent;
+}
+
+.kiosk-hold-fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--primary);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+.kiosk-tablet-badge.is-holding .kiosk-hold-fill {
+  transform: scaleX(1);
+  transition: transform 3000ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copy-status-bubble,
+  .kiosk-tablet-badge.is-holding .kiosk-hold-fill {
+    transition: none;
+  }
+}
+
+.kiosk-standby-card,
+.kiosk-help-card {
+  max-width: 640px;
+  margin: var(--space-32) auto;
+  padding: var(--space-48) var(--space-32);
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: var(--space-16);
+}
+
+.kiosk-standby-eyebrow {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.kiosk-standby-body {
+  margin: 0;
+  max-width: 48ch;
+  color: var(--text-muted);
+  font-size: 1.125rem;
+}
+
+.kiosk-help-card {
+  border: 2px solid var(--info);
+  background: var(--surface-raised);
+}
+
+.kiosk-help-card.is-acknowledged {
+  border-color: var(--success);
+  background: var(--success-surface);
+}
+
+.kiosk-help-bilingual {
+  margin: 0;
+  font-size: 1.375rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.kiosk-help-actions {
+  width: min(100%, 440px);
+  margin-top: var(--space-12);
+}
+
+.kiosk-help-actions > .button {
+  width: 100%;
+}
+
+.kiosk-maintenance-summary {
+  padding: var(--space-16);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  display: grid;
+  gap: var(--space-8);
+}
+
+.kiosk-maintenance-summary p {
+  margin: 0;
+}
+
+.kiosk-unpair-form {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-16);
+  display: grid;
+  gap: var(--space-12);
+}
+
+.kiosk-unpair-form h3 {
+  margin: 0;
+}
+
+/* Teacher Classroom Monitor Wall */
+.classroom-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  margin-bottom: var(--space-24);
+  padding: var(--space-16) var(--space-24);
+}
+
+.classroom-summary-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.classroom-idle-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.classroom-idle-control .button[aria-pressed='true'] {
+  background: var(--secondary);
+  color: var(--on-secondary);
+  border-color: var(--primary);
+}
+
+.classroom-monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: var(--space-24);
+}
+
+.classroom-device-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  border: 1px solid var(--border);
+}
+
+.classroom-device-card.has-open-help {
+  border: 2px solid var(--primary);
+  background: var(--warning-surface);
+}
+
+.classroom-device-card.is-idle {
+  border: 2px solid var(--warning);
+  background: var(--warning-surface);
+}
+
+.classroom-device-card.is-offline {
+  opacity: 0.92;
+  background: var(--surface-subtle);
+}
+
+.classroom-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  flex-wrap: wrap;
+}
+
+.classroom-card-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.classroom-card-label h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.classroom-card-student {
+  display: flex;
+  align-items: center;
+  gap: var(--space-16);
+}
+
+.classroom-card-student p,
+.classroom-card-standby p,
+.classroom-card-freshness {
+  margin: 0;
+}
+
+.classroom-force-hint {
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-control);
+  background: var(--danger-surface);
+  color: var(--danger);
+  font-size: 0.875rem;
+}
+
+.classroom-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-top: auto;
+}
+
+.classroom-card-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-8);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--border);
+}
+
+/* Status Pills */
+.classroom-pill--ok {
+  background: var(--success-surface);
+  color: var(--success);
+}
+
+.classroom-pill--info {
+  background: var(--info-surface);
+  color: var(--info);
+}
+
+.classroom-pill--idle {
+  background: var(--warning-surface);
+  color: var(--warning);
+  border: 1px solid var(--warning);
+  font-weight: 700;
+}
+
+.classroom-pill--help {
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 700;
+}
+
+.classroom-pill--offline,
+.classroom-pill--neutral {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+.classroom-pill--readonly {
+  background: var(--info-surface);
+  color: var(--info);
+  border: 1px solid var(--info);
+}
+
+/* Pair a Tablet QR Layout */
+.classroom-qr-layout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-24);
+  align-items: start;
+}
+
+.classroom-qr-box {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-8);
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  text-align: center;
+}
+
+.classroom-qr-box p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.classroom-shortcode-row,
+.classroom-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+  margin-top: var(--space-8);
+}
+
+.classroom-shortcode {
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  padding: var(--space-8) var(--space-16);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.classroom-pair-url {
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+/* 1-to-N Dispatch List */
+.classroom-dispatch-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: var(--space-12);
+}
+
+.classroom-dispatch-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
+  gap: var(--space-16);
+  align-items: center;
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.classroom-dispatch-student {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.classroom-dispatch-student p {
+  margin: 0;
+}
+
+.classroom-dispatch-feedback {
+  grid-column: 1 / -1;
+}
+
+/* Full-Screen Read-Only Silent Observer */
+.observer-shell {
+  display: grid;
+  gap: var(--space-16);
+}
+
+.observer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+}
+
+.observer-toolbar-left,
+.observer-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.observer-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.observer-identity h1 {
+  margin: 0;
+  font-size: 1.375rem;
+}
+
+.observer-identity p {
+  margin: 0;
+}
+
+.observer-viewport {
+  border: 2px dashed var(--info);
+  background: var(--background);
+  padding: var(--space-24);
+}
+
+.learning-stage-observer[inert],
+.learning-stage-observer[inert] * {
+  cursor: default;
+  user-select: none;
+}
+
+@media (max-width: 720px) {
+  .classroom-qr-layout,
+  .classroom-dispatch-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

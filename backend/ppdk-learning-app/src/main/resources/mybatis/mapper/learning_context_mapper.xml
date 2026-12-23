@@ -12,6 +12,9 @@
             created_at, activated_at, closed_at FROM learning_context WHERE id=CAST(#{id} AS uuid)
         <if test="lock">FOR UPDATE</if>
     </select>
+    <select id="findActiveContextIdByStudent" resultType="string">
+        SELECT id::text FROM learning_context WHERE student_id=CAST(#{student} AS uuid) AND status='ACTIVE' LIMIT 1
+    </select>
     <select id="hasOtherActive" resultType="boolean">
         SELECT EXISTS(SELECT 1 FROM learning_context WHERE student_id=CAST(#{student} AS uuid)
             AND id != CAST(#{context} AS uuid) AND status='ACTIVE')

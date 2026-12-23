@@ -102,24 +102,34 @@ class ProfileLifecycleHttpTest {
     @Test void originalOwnerAndCurrentRoleAreRequiredForPatch() throws Exception {
         var f=prepared(usernameA);var b=login(usernameB);String path="/students/"+f.student,before=profileRow(f.student);
         code(404,"RESOURCE_NOT_FOUND",b.send("PATCH",path,"{\"alias\":\"Other\"}","\"1\"",true));
-        code(404,"RESOURCE_NOT_FOUND",f.state.send("PATCH","/students/"+UUID.randomUUID(),"{\"alias\":\"Missing\"}","\"1\"",true));
+        code(404,"RESOURCE_NOT_FOUND",f.owner.send("PATCH","/students/"+UUID.randomUUID(),"{\"alias\":\"Missing\"}","\"1\"",true));
         var anonymous=new State();code(401,"AUTH_REQUIRED",anonymous.send("PATCH",path,"{\"alias\":\"Anonymous\"}","\"1\"",true));
-        activate(f);code(403,"ROLE_FORBIDDEN",f.state.send("PATCH",path,"{\"alias\":\"Learner\"}","\"1\"",true));assertEquals(before,profileRow(f.student));
+        activate(f);code(403,"ROLE_FORBIDDEN",f.kiosk.send("PATCH",path,"{\"alias\":\"Kiosk\"}","\"1\"",true));assertEquals(before,profileRow(f.student));
     }
 
-    @Test void noopPreservesPreparedActivationButChangedProfileMakesItStaleWithoutMutatingSnapshot() throws Exception {
+    @Test void noopPreservesPreparedActivationButChangedProfileMakesItStaleAndAutoClearsTabletWithoutMutatingBundle() throws Exception {
         var unchanged=prepared(usernameA);String path="/students/"+unchanged.student;
-        assertEquals(200,unchanged.state.send("PATCH",path,"{\"alias\":\"Context Demo\"}","\"1\"",true).statusCode());activate(unchanged);
-        var f=prepared(usernameA);String snapshot=contextRow(f.context);var next=f.state.send("PATCH","/students/"+f.student,json.writeValueAsString(Map.of("settings",settings(2,true,true,"LEAF"))),"\"1\"",true);assertEquals(200,next.statusCode());
-        code(409,"CONTEXT_STALE",f.state.send("POST","/learning-contexts/"+f.context+"/activate",activation(f),null,true));assertEquals(snapshot,contextRow(f.context));assertEquals(f.bundle,body(f.state.send("GET","/learning-contexts/"+f.context+"/bundle",null,null,false)));assertEquals("TEACHER",body(f.state.send("GET","/auth/session",null,null,false)).get("mode"));
-        var p=body(f.state.send("GET","/students/"+f.student+"/plan",null,null,false));String id=UUID.randomUUID().toString();var result=f.state.send("POST","/learning-contexts",prepareBody(id,f.student,(String)p.get("revisionId"),2,UUID.randomUUID().toString()),null,true);assertEquals(201,result.statusCode());
-        var bundle=body(f.state.send("GET","/learning-contexts/"+id+"/bundle",null,null,false));assertEquals(expectedSettings(2,true,true,"LEAF","en"),bundle.get("settings"));
+        assertEquals(200,unchanged.owner.send("PATCH",path,"{\"alias\":\"Context Demo\"}","\"1\"",true).statusCode());activate(unchanged);
+        var f=prepared(usernameA);var next=f.owner.send("PATCH","/students/"+f.student,json.writeValueAsString(Map.of("settings",settings(2,true,true,"LEAF"))),"\"1\"",true);assertEquals(200,next.statusCode());
+        // BR-38: Kiosk activation rejects stale PREPARED context (409 CONTEXT_STALE), auto-closes it (activatedAt=null), and returns tablet to Standby
+        code(409,"CONTEXT_STALE",f.kiosk.send("POST","/kiosk/contexts/"+f.context+"/activate",activation(f),null,true));
+        var autoClosed=body(f.owner.send("GET","/learning-contexts/"+f.context,null,null,false));
+        assertEquals("CLOSED",autoClosed.get("status"));assertNull(autoClosed.get("activatedAt"));
+        assertEquals(f.bundle,body(f.owner.send("GET","/learning-contexts/"+f.context+"/bundle",null,null,false)));
+        assertEquals("TEACHER",body(f.owner.send("GET","/auth/session",null,null,false)).get("mode"));
+        // Same tablet is immediately back on Standby and accepts a fresh dispatch with the updated LEAF settings
+        String id=UUID.randomUUID().toString();
+        var result=f.owner.send("POST","/classroom/devices/"+f.classroomDevice+"/assign",json.writeValueAsString(Map.of("studentId",f.student,"contextId",id)),null,true);assertEquals(201,result.statusCode());
+        var bundle=body(f.owner.send("GET","/learning-contexts/"+id+"/bundle",null,null,false));assertEquals(expectedSettings(2,true,true,"LEAF","en"),bundle.get("settings"));
     }
 
-    @Test void planEditInvalidatesPreparedButRetainsOldRevisionAndFrozenBundle() throws Exception {
-        var f=prepared(usernameA);String before=contextRow(f.context);var old=body(f.state.send("GET","/students/"+f.student+"/plan",null,null,false));String revision=revisionRow((String)old.get("revisionId"));
-        var saved=f.state.send("PUT","/students/"+f.student+"/plan",plan("quantity-one-five"),"\"1\"",true);assertEquals(200,saved.statusCode());assertEquals(2,body(saved).get("version"));assertEquals(revision,revisionRow((String)old.get("revisionId")));
-        code(409,"CONTEXT_STALE",f.state.send("POST","/learning-contexts/"+f.context+"/activate",activation(f),null,true));assertEquals(before,contextRow(f.context));assertEquals(f.bundle,body(f.state.send("GET","/learning-contexts/"+f.context+"/bundle",null,null,false)));
+    @Test void planEditInvalidatesPreparedAutoClearsTabletAndRetainsOldRevisionAndFrozenBundle() throws Exception {
+        var f=prepared(usernameA);var old=body(f.owner.send("GET","/students/"+f.student+"/plan",null,null,false));String revision=revisionRow((String)old.get("revisionId"));
+        var saved=f.owner.send("PUT","/students/"+f.student+"/plan",plan("quantity-one-five"),"\"1\"",true);assertEquals(200,saved.statusCode());assertEquals(2,body(saved).get("version"));assertEquals(revision,revisionRow((String)old.get("revisionId")));
+        code(409,"CONTEXT_STALE",f.kiosk.send("POST","/kiosk/contexts/"+f.context+"/activate",activation(f),null,true));
+        var autoClosed=body(f.owner.send("GET","/learning-contexts/"+f.context,null,null,false));
+        assertEquals("CLOSED",autoClosed.get("status"));assertNull(autoClosed.get("activatedAt"));
+        assertEquals(f.bundle,body(f.owner.send("GET","/learning-contexts/"+f.context+"/bundle",null,null,false)));
     }
 
     @Test void archiveIsIrreversibleAndRepeatedCurrentVersionIsNoopWhileHistoryRemainsReadable() throws Exception {
@@ -135,15 +145,15 @@ class ProfileLifecycleHttpTest {
     }
 
     @Test void archivedActiveContextStaysOpenAndFrozenLearnerAndOwnerUploadsStillWork() throws Exception {
-        var f=prepared(usernameA);activate(f);var owner=login(usernameA);String context=contextRow(f.context);
+        var f=prepared(usernameA);activate(f);var owner=f.owner;String context=contextRow(f.context);
         assertEquals(200,owner.send("PATCH","/students/"+f.student,json.writeValueAsString(Map.of("settings",settings(2,true,true,"LEAF"))),"\"1\"",true).statusCode());
         assertEquals(200,owner.send("PATCH","/students/"+f.student,"{\"archived\":true}","\"2\"",true).statusCode());assertEquals(context,contextRow(f.context));
         code(409,"STUDENT_ARCHIVED",owner.send("PUT","/students/"+f.student+"/plan",plan("object-recognition"),"\"1\"",true));
-        var p=body(owner.send("GET","/students/"+f.student+"/plan",null,null,false));code(409,"STUDENT_ARCHIVED",owner.send("POST","/learning-contexts",prepareBody(UUID.randomUUID().toString(),f.student,(String)p.get("revisionId"),3,UUID.randomUUID().toString()),null,true));
-        code(409,"STUDENT_ARCHIVED",owner.send("POST","/learning-contexts/"+f.context+"/activate",activation(f),null,true));
-        assertEquals(f.bundle,body(f.state.send("GET","/learning-contexts/"+f.context+"/bundle",null,null,false)));
-        var payload=payload(f);String attempt=(String)payload.get("attemptId");var accepted=f.state.send("PUT","/attempts/"+attempt,json.writeValueAsString(payload),null,true);assertEquals(201,accepted.statusCode());assertEquals("STAR",body(accepted).get("rewardKind"));assertEquals(1,scalar("SELECT count(*) FROM reward_grant WHERE attempt_id='"+attempt+"'::uuid"));
-        assertEquals(200,owner.send("POST","/learning-contexts/"+f.context+"/close",null,null,true).statusCode());code(401,"AUTH_REQUIRED",f.state.send("PUT","/attempts/"+attempt,json.writeValueAsString(payload),null,true));
+        String standbyTablet=pairStandbyDevice(owner);
+        code(409,"STUDENT_ARCHIVED",owner.send("POST","/classroom/devices/"+standbyTablet+"/assign",json.writeValueAsString(Map.of("studentId",f.student,"contextId",UUID.randomUUID().toString())),null,true));
+        assertEquals(f.bundle,body(f.kiosk.send("GET","/learning-contexts/"+f.context+"/bundle",null,null,false)));
+        var payload=payload(f);String attempt=(String)payload.get("attemptId");var accepted=f.kiosk.send("PUT","/attempts/"+attempt,json.writeValueAsString(payload),null,true);assertEquals(201,accepted.statusCode());assertEquals("STAR",body(accepted).get("rewardKind"));assertEquals(1,scalar("SELECT count(*) FROM reward_grant WHERE attempt_id='"+attempt+"'::uuid"));
+        assertEquals(204,owner.send("DELETE","/classroom/devices/"+f.classroomDevice,null,null,true).statusCode());code(401,"AUTH_REQUIRED",f.kiosk.send("PUT","/attempts/"+attempt,json.writeValueAsString(payload),null,true));
         payload.put("attemptId",UUID.randomUUID().toString());var history=owner.send("PUT","/attempts/"+payload.get("attemptId"),json.writeValueAsString(payload),null,true);assertEquals(201,history.statusCode());assertEquals("STAR",body(history).get("rewardKind"));
         var detail=body(owner.send("GET","/attempts/"+attempt,null,null,false));assertEquals(f.bundle,detail.get("bundle"));assertEquals(expectedSettings(3,false,false,"STAR","en"),detail.get("settings"));assertEquals(1,scalar("SELECT count(*) FROM student_profile WHERE id='"+f.student+"'::uuid AND archived_at IS NOT NULL"));
     }
@@ -186,11 +196,38 @@ class ProfileLifecycleHttpTest {
         }finally{assertEquals(0,scalar("SELECT count(*) FROM plan_entry WHERE activity_id='"+id+"'"));execute("DELETE FROM activity_version WHERE activity_id='"+id+"'");}
     }
 
-    private Fixture prepared(String username) throws Exception {var a=login(username);String student=create(a,"Context Demo");var plan=body(a.send("PUT","/students/"+student+"/plan",plan("object-recognition"),"\"0\"",true));String context=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();var response=a.send("POST","/learning-contexts",prepareBody(context,student,(String)plan.get("revisionId"),1,device),null,true);assertEquals(201,response.statusCode());var bundle=body(a.send("GET","/learning-contexts/"+context+"/bundle",null,null,false));return new Fixture(a,student,context,device,(String)body(response).get("bundleDigest"),bundle);}
-    private record Fixture(State state,String student,String context,String device,String digest,Map<?,?> bundle) { }
-    private void activate(Fixture f) throws Exception {assertEquals(200,f.state.send("POST","/learning-contexts/"+f.context+"/activate",activation(f),null,true).statusCode());f.state.csrf=(String)body(f.state.send("GET","/auth/csrf",null,null,false)).get("token");}
+    private Fixture prepared(String username) throws Exception {
+        var a=login(username);ensureDeviceHeadroom(a);
+        String student=create(a,"Context Demo");body(a.send("PUT","/students/"+student+"/plan",plan("object-recognition"),"\"0\"",true));
+        String context=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();
+        var tokenResp=a.send("POST","/classroom/pairing-tokens","{\"suggestedLabel\":\"Profile Tablet\"}",null,true);assertEquals(201,tokenResp.statusCode());
+        var kiosk=new State();kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        var pairResp=kiosk.send("POST","/kiosk/pair",json.writeValueAsString(Map.of("code",body(tokenResp).get("shortCode"),"deviceId",device)),null,true);assertEquals(200,pairResp.statusCode());
+        kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        String classroomDevice=(String)body(pairResp).get("classroomDeviceId");
+        var assigned=a.send("POST","/classroom/devices/"+classroomDevice+"/assign",json.writeValueAsString(Map.of("studentId",student,"contextId",context)),null,true);assertEquals(201,assigned.statusCode());
+        String digest=(String)((Map<?,?>)body(assigned).get("context")).get("bundleDigest");
+        var bundle=body(a.send("GET","/learning-contexts/"+context+"/bundle",null,null,false));
+        return new Fixture(a,kiosk,student,context,device,classroomDevice,digest,bundle);
+    }
+    private String pairStandbyDevice(State owner) throws Exception {
+        ensureDeviceHeadroom(owner);
+        var tokenResp=owner.send("POST","/classroom/pairing-tokens","{\"suggestedLabel\":\"Standby Tablet\"}",null,true);assertEquals(201,tokenResp.statusCode());
+        var kiosk=new State();kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        var pairResp=kiosk.send("POST","/kiosk/pair",json.writeValueAsString(Map.of("code",body(tokenResp).get("shortCode"),"deviceId",UUID.randomUUID().toString())),null,true);assertEquals(200,pairResp.statusCode());
+        return (String)body(pairResp).get("classroomDeviceId");
+    }
+    private void ensureDeviceHeadroom(State owner) throws Exception {
+        var items=(List<?>)body(owner.send("GET","/classroom/devices",null,null,false)).get("devices");
+        while(items.size()>=7){
+            String oldest=(String)((Map<?,?>)items.getFirst()).get("classroomDeviceId");
+            assertEquals(204,owner.send("DELETE","/classroom/devices/"+oldest,null,null,true).statusCode());
+            items=(List<?>)body(owner.send("GET","/classroom/devices",null,null,false)).get("devices");
+        }
+    }
+    private record Fixture(State owner,State kiosk,String student,String context,String device,String classroomDevice,String digest,Map<?,?> bundle) { }
+    private void activate(Fixture f) throws Exception {assertEquals(200,f.kiosk.send("POST","/kiosk/contexts/"+f.context+"/activate",activation(f),null,true).statusCode());}
     private String activation(Fixture f){return json.writeValueAsString(Map.of("bundleDigest",f.digest));}
-    private String prepareBody(String context,String student,String revision,int version,String device){return json.writeValueAsString(Map.of("contextId",context,"studentId",student,"planRevisionId",revision,"expectedProfileVersion",version,"deviceId",device));}
     private Map<String,Object> payload(Fixture f) throws Exception {try(var input=getClass().getClassLoader().getResourceAsStream("evidence-fixtures/golden-attempts.json")){var cases=(List<?>)json.readValue(input,Map.class).get("cases");var source=(Map<?,?>)((Map<?,?>)cases.get(1)).get("request");Map<String,Object> p=json.readValue(json.writeValueAsString(source),Map.class);p.put("attemptId",UUID.randomUUID().toString());p.put("contextId",f.context);p.put("deviceId",f.device);return p;}}
     private Map<String,Object> settings(int options,boolean sound,boolean celebration,String reward){return Map.of("optionCount",options,"soundEnabled",sound,"celebrationEnabled",celebration,"rewardKind",reward);}
     private Map<String,Object> expectedSettings(int options,boolean sound,boolean celebration,String reward,String language){return Map.of("optionCount",options,"soundEnabled",sound,"celebrationEnabled",celebration,"rewardKind",reward,"language",language);}

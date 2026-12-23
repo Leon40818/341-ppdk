@@ -2,41 +2,34 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { PageFrame } from '../../components/PageFrame';
 import { Button } from '../../components/Button';
 import { ActivityRow } from '../shared/ActivityPresentation';
-import { Checklist, Stepper } from './HandoffPresentation';
 import { Notice } from '../../components/primitives/Notice';
 import { Panel } from '../../components/primitives/Panel';
 import { SettingsSummary } from '../shared/SettingsSummary';
-import { activities, settings } from '../../../.storybook/fixtures';
+import { KioskAskTeacherCard, KioskStandby } from '../learning/KioskChrome';
+import { activities, noAction, settings } from '../../../.storybook/fixtures';
 
 const meta = { title: 'PPDK/Components', parameters: { layout: 'fullscreen' } } satisfies Meta;
 export default meta;
 type Story = StoryObj<typeof meta>;
+
 export const Cmp03HandoffStepper: Story = {
   render: () => (
-    <PageFrame className="teacher-main stack">
-      <Stepper step={1} />
-      <Stepper step={2} />
+    <PageFrame className="learner-main">
+      <KioskStandby deviceLabel="Tablet 1" online />
     </PageFrame>
   ),
 };
 
 export const Cmp04ReadinessChecklist: Story = {
   render: () => (
-    <PageFrame className="teacher-main">
-      <Panel title="Device checks">
-        <Checklist
-          checks={[
-            { label: 'Resources', state: 'checking', detail: '8 of 20 verified' },
-            { label: 'Storage', state: 'ready', detail: 'Storage ready' },
-            { label: 'Learning lock', state: 'waiting' },
-            {
-              label: 'Media',
-              state: 'failed',
-              detail: 'Required audio could not decode. Retry this check.',
-            },
-          ]}
-        />
-      </Panel>
+    <PageFrame className="learner-main">
+      <KioskAskTeacherCard
+        locale="en"
+        studentAlias="Demo learner 01"
+        helpRequest={{ status: 'ACKNOWLEDGED' }}
+        busy={false}
+        onContinueLearning={noAction}
+      />
     </PageFrame>
   ),
 };
@@ -44,7 +37,7 @@ export const Cmp04ReadinessChecklist: Story = {
 export const Cmp05FrozenActivities: Story = {
   render: () => (
     <PageFrame className="teacher-main">
-      <Panel title="Frozen activities">
+      <Panel title="Planned activities">
         {activities.map((activity, index) => (
           <ActivityRow activity={activity} index={index} key={activity.id}>
             <Button variant="secondary" aria-label={`Preview ${activity.title}`}>
@@ -81,16 +74,20 @@ export const Cmp06FrozenSettings: Story = {
 export const Cmp03PreparationStates: Story = {
   render: () => (
     <PageFrame className="teacher-main stack">
-      {['Waiting', 'Checking', 'Ready', 'Checking session'].map((label, index) => (
-        <Panel title={label} key={label}>
-          <Stepper step={index < 2 ? 1 : 2} />
-          <Notice title={label} tone={index === 2 ? 'success' : 'info'}>
-            {index === 3
-              ? 'No success is confirmed until the original session is verified.'
-              : 'Preparation status supplied by the controller.'}
-          </Notice>
-        </Panel>
-      ))}
+      {['Standby', 'Preparing', 'Active', 'Needs help'].map((label, index) => {
+        let tone: 'info' | 'success' | 'warning' = 'info';
+        if (index === 2) tone = 'success';
+        else if (index === 3) tone = 'warning';
+        return (
+          <Panel title={label} key={label}>
+            <Notice title={label} tone={tone}>
+              {index === 3
+                ? 'Student tapped Ask teacher on the paired classroom tablet.'
+                : 'Live tablet status synchronized from the classroom event stream.'}
+            </Notice>
+          </Panel>
+        );
+      })}
     </PageFrame>
   ),
 };
@@ -98,24 +95,13 @@ export const Cmp03PreparationStates: Story = {
 export const Cmp04ChecklistStates: Story = {
   render: () => (
     <PageFrame className="teacher-main stack">
-      {(['waiting', 'checking', 'ready', 'failed'] as const).map((state) => (
+      {(['Standby', 'Downloading bundle', 'Active stage', 'Releasing'] as const).map((state) => (
         <Panel title={state} key={state}>
-          <Checklist
-            checks={['Resources', 'Storage', 'Learning lock', 'Media'].map((label) => ({
-              label,
-              state,
-              detail:
-                state === 'failed'
-                  ? 'This check did not finish. Original records are kept.'
-                  : state,
-            }))}
-          />
-          {state === 'failed' && <Button variant="secondary">Retry this check</Button>}
+          <Notice title={state} tone={state === 'Active stage' ? 'success' : 'info'}>
+            Tablet status reported to the teacher’s Classroom monitor grid.
+          </Notice>
         </Panel>
       ))}
-      <Notice title="Unavailable" tone="neutral">
-        This device has not checked readiness. Unknown is not a successful check.
-      </Notice>
     </PageFrame>
   ),
 };

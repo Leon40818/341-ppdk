@@ -92,6 +92,7 @@ type Props = {
   helpStep?: 0 | 1 | 2;
   terminal: boolean;
   locked?: boolean;
+  observerMode?: boolean;
   feedback?: string;
   feedbackSeq?: number;
   copy?: StageCopy;
@@ -135,6 +136,7 @@ function ChoiceCard({
   demonstrated,
   terminal,
   locked,
+  observerMode,
   feedback,
   copy = defaultStageCopy,
   onChoose,
@@ -158,6 +160,7 @@ function ChoiceCard({
     demonstrated,
     terminal,
     locked,
+    observerMode,
     feedback,
     copy,
   });
@@ -215,11 +218,20 @@ function choiceState({
   demonstrated,
   terminal,
   locked,
+  observerMode,
   feedback,
   copy = defaultStageCopy,
 }: Pick<
   Props,
-  'item' | 'selected' | 'order' | 'demonstrated' | 'terminal' | 'locked' | 'feedback' | 'copy'
+  | 'item'
+  | 'selected'
+  | 'order'
+  | 'demonstrated'
+  | 'terminal'
+  | 'locked'
+  | 'observerMode'
+  | 'feedback'
+  | 'copy'
 > & { choice: DTO['Choice']; effectiveHelpStep: 0 | 1 | 2; isDimmed: boolean }) {
   const isOrder = item.type === 'ORDER_STEPS';
   const position = demonstrated && isOrder ? -1 : order.indexOf(choice.id);
@@ -232,7 +244,8 @@ function choiceState({
     isSelected,
     resolved,
     isHint,
-    cardDisabled: locked || terminal || demonstrated || isDimmed || (isOrder && position >= 0),
+    cardDisabled:
+      observerMode || locked || terminal || demonstrated || isDimmed || (isOrder && position >= 0),
   };
 }
 function isResolved(
@@ -254,16 +267,17 @@ export function LearningStage(props: Props) {
     displaySeed,
     optionCount,
     demonstrated,
+    observerMode = false,
     feedback,
     feedbackSeq = 0,
     footerActions,
   } = props;
   const visibleFeedback = Boolean(feedback && !(demonstrated && !props.terminal));
   const [announcedFeedback, setAnnouncedFeedback] = useState(
-    visibleFeedback ? (feedback ?? '') : '',
+    !observerMode && visibleFeedback ? (feedback ?? '') : '',
   );
   useEffect(() => {
-    if (!visibleFeedback || !feedback) {
+    if (observerMode || !visibleFeedback || !feedback) {
       setAnnouncedFeedback('');
       return;
     }
@@ -272,7 +286,7 @@ export function LearningStage(props: Props) {
       setAnnouncedFeedback(feedback);
     }, 20);
     return () => clearTimeout(timer);
-  }, [visibleFeedback, feedback, feedbackSeq]);
+  }, [observerMode, visibleFeedback, feedback, feedbackSeq]);
   const choices = orderedDisplayChoices(
     item,
     optionCount,
@@ -316,10 +330,10 @@ export function LearningStage(props: Props) {
   const speakerDisabled = Boolean(props.locked || props.terminal || props.soundBusy);
   const speakerAriaLabel = props.replayLabel ?? defaultSupportsCopy.replay;
   const handleReplayClick = props.sound ? props.onReplay : (props.onMutedReplay ?? props.onReplay);
-  return (
+  const stageBody = (
     <>
       <div className="learner-instruction-row">
-        <h1 className="learner-instruction" tabIndex={-1}>
+        <h1 className="learner-instruction" tabIndex={observerMode ? undefined : -1}>
           {instructionSplit && instructionSplit.keyword ? (
             <>
               {instructionSplit.before}
@@ -330,7 +344,7 @@ export function LearningStage(props: Props) {
             item.instruction
           )}
         </h1>
-        {(props.onReplay || props.onMutedReplay) && (
+        {!observerMode && (props.onReplay || props.onMutedReplay) && (
           <button
             type="button"
             className="instruction-speaker-button"
@@ -363,15 +377,17 @@ export function LearningStage(props: Props) {
         ))}
       </div>
       <StageGuidance {...props} effectiveHelpStep={effectiveHelpStep} />
-      <div
-        className="sr-only"
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        data-feedback-seq={feedbackSeq}
-      >
-        {announcedFeedback}
-      </div>
+      {!observerMode && (
+        <div
+          className="sr-only"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-feedback-seq={feedbackSeq}
+        >
+          {announcedFeedback}
+        </div>
+      )}
       {visibleFeedback && feedback && (
         <div className="feedback">
           <Notice title={feedback} tone="neutral" live="none" />
@@ -385,6 +401,15 @@ export function LearningStage(props: Props) {
       )}
     </>
   );
+
+  if (observerMode) {
+    return (
+      <div className="learning-stage-observer" inert data-observer-mode="true">
+        {stageBody}
+      </div>
+    );
+  }
+  return stageBody;
 }
 function StageGuidance(props: Props & { effectiveHelpStep: 0 | 1 | 2 }) {
   return (
@@ -401,6 +426,7 @@ function OrderSlots({
   item,
   demonstrated,
   order,
+  observerMode = false,
   copy = defaultStageCopy,
   onResourceFailure,
 }: Props) {
@@ -411,7 +437,11 @@ function OrderSlots({
           {[0, 1, 2].map((index) => {
             const card = item.cards.find((entry) => entry.id === order[index]);
             return (
-              <li className={`order-slot ${card ? 'filled' : ''}`} key={index} aria-live="polite">
+              <li
+                className={`order-slot ${card ? 'filled' : ''}`}
+                key={index}
+                aria-live={observerMode ? undefined : 'polite'}
+              >
                 <strong>{copy.stepHeading(index + 1)}</strong>
                 {card && <CachedImage url={card.imageUrl} onFailure={onResourceFailure} />}
                 <span>{card?.label ?? copy.chooseCard}</span>
@@ -427,13 +457,15 @@ function HintGuidance({
   item,
   optionCount,
   terminal,
+  observerMode = false,
   effectiveHelpStep,
   copy = defaultStageCopy,
 }: Props & { effectiveHelpStep: 0 | 1 | 2 }) {
   if (item.type !== 'SELECT_ONE' || effectiveHelpStep === 0 || terminal) return null;
+  const liveProps = observerMode ? {} : ({ role: 'status', 'aria-live': 'polite' } as const);
   if (effectiveHelpStep === 1) {
     return (
-      <div className="feedback" data-surface="S-15" role="status" aria-live="polite">
+      <div className="feedback" data-surface="S-15" {...liveProps}>
         <Notice title={copy.hintStep1Title} tone="neutral" live="none" hideIcon>
           {optionCount === 3 ? copy.hintStep1ThreeOptionsBody : copy.hintStep1TwoOptionsBody}
         </Notice>
@@ -443,7 +475,7 @@ function HintGuidance({
   const answerLabel =
     item.choices.find((choice) => choice.id === item.correctChoiceId)?.label ?? '';
   return (
-    <div className="feedback" data-surface="S-15" role="status" aria-live="polite">
+    <div className="feedback" data-surface="S-15" {...liveProps}>
       <Notice title={copy.hintTitle} tone="neutral" live="none" hideIcon>
         {copy.hintBody(answerLabel)}
       </Notice>
@@ -455,14 +487,16 @@ function OrderStepOneGuidance({
   order,
   demonstrated,
   terminal,
+  observerMode = false,
   effectiveHelpStep,
   copy = defaultStageCopy,
 }: Props & { effectiveHelpStep: 0 | 1 | 2 }) {
   if (item.type !== 'ORDER_STEPS' || effectiveHelpStep !== 1 || demonstrated || terminal)
     return null;
   const allPlaced = order.length >= 3;
+  const liveProps = observerMode ? {} : ({ role: 'status', 'aria-live': 'polite' } as const);
   return (
-    <div className="feedback" data-surface="S-15" role="status" aria-live="polite">
+    <div className="feedback" data-surface="S-15" {...liveProps}>
       <Notice
         title={allPlaced ? copy.orderStep1FullTitle : copy.orderStep1Title}
         tone="neutral"
@@ -475,11 +509,18 @@ function OrderStepOneGuidance({
   );
 }
 function ExampleGuidance(props: Props) {
-  const { item, demonstrated, footerActions, copy = defaultStageCopy } = props;
+  const {
+    item,
+    demonstrated,
+    observerMode = false,
+    footerActions,
+    copy = defaultStageCopy,
+  } = props;
+  const liveProps = observerMode ? {} : ({ role: 'status', 'aria-live': 'polite' } as const);
   return (
     <>
       {demonstrated && item.type === 'ORDER_STEPS' && (
-        <div className="feedback" data-surface="S-16" role="status" aria-live="polite">
+        <div className="feedback" data-surface="S-16" {...liveProps}>
           <Notice title={copy.exampleTitle} tone="neutral" live="none" hideIcon>
             {item.correctOrder.map((id) => item.cards.find((c) => c.id === id)?.label).join(' → ')}
           </Notice>

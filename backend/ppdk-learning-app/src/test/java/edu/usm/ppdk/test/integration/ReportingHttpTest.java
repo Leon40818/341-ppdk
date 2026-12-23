@@ -159,18 +159,26 @@ class ReportingHttpTest {
                 Map.of("activityId","quantity-one-five","activityVersion",1),
                 Map.of("activityId","daily-sequences","activityVersion",1)))),"\"0\"",true));
         String revision=(String)plan.get("revisionId"),ctx1=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();
-        var prep1=owner.send("POST","/learning-contexts",json.writeValueAsString(Map.of("contextId",ctx1,"studentId",student,"planRevisionId",revision,"expectedProfileVersion",1,"deviceId",device)),null,true);assertEquals(201,prep1.statusCode());
-        String digest1=(String)body(prep1).get("bundleDigest");
-        String preparedOnly=UUID.randomUUID().toString();
-        assertEquals(201,owner.send("POST","/learning-contexts",json.writeValueAsString(Map.of("contextId",preparedOnly,"studentId",student,"planRevisionId",revision,"expectedProfileVersion",1,"deviceId",device)),null,true).statusCode());
-        var learner=login(usernameA);
-        assertEquals(200,learner.send("POST","/learning-contexts/"+ctx1+"/activate",json.writeValueAsString(Map.of("bundleDigest",digest1)),null,true).statusCode());
+        ensureDeviceHeadroom(owner);
+        var tok1=owner.send("POST","/classroom/pairing-tokens","{\"suggestedLabel\":\"Report Tablet 1\"}",null,true);assertEquals(201,tok1.statusCode());
+        var learner=new State();learner.csrf=(String)body(learner.send("GET","/auth/csrf",null,null,false)).get("token");
+        var pair1=learner.send("POST","/kiosk/pair",json.writeValueAsString(Map.of("code",body(tok1).get("shortCode"),"deviceId",device)),null,true);assertEquals(200,pair1.statusCode());
         learner.csrf=(String)body(learner.send("GET","/auth/csrf",null,null,false)).get("token");
+        String classroomDevice1=(String)body(pair1).get("classroomDeviceId");
+
+        // Prepare and cancel/release an unactivated PREPARED context first to verify unactivated sessions are excluded from reporting
+        String preparedOnly=UUID.randomUUID().toString();
+        assertEquals(201,owner.send("POST","/classroom/devices/"+classroomDevice1+"/assign",json.writeValueAsString(Map.of("studentId",student,"contextId",preparedOnly)),null,true).statusCode());
+        assertEquals(200,owner.send("POST","/classroom/devices/"+classroomDevice1+"/release","{\"force\":false}",null,true).statusCode());
+
+        var prep1=owner.send("POST","/classroom/devices/"+classroomDevice1+"/assign",json.writeValueAsString(Map.of("studentId",student,"contextId",ctx1)),null,true);assertEquals(201,prep1.statusCode());
+        String digest1=(String)((Map<?,?>)body(prep1).get("context")).get("bundleDigest");
+        assertEquals(200,learner.send("POST","/kiosk/contexts/"+ctx1+"/activate",json.writeValueAsString(Map.of("bundleDigest",digest1)),null,true).statusCode());
         var completedPayload=sample(1,new Fixture(learner,student,ctx1,device,digest1,Map.of()));
         upload(learner,completedPayload);
         var whileActive=summary(owner,student,"");
         assertEquals(0,whileActive.get("plannedActivityCount"));assertNull(whileActive.get("sessionCompletionRate"));ratio(whileActive,"completionRate","1.000000");
-        assertEquals(200,owner.send("POST","/learning-contexts/"+ctx1+"/close",null,null,true).statusCode());
+        assertEquals(200,owner.send("POST","/classroom/devices/"+classroomDevice1+"/release","{\"force\":true}",null,true).statusCode());
         probe.reset();
         var afterClose=summary(owner,student,"");
         assertEquals(1,probe.calls("summary"));
@@ -217,8 +225,27 @@ class ReportingHttpTest {
 
     private record Fixture(State learner,String student,String context,String device,String digest,Map<?,?> bundle) { }
     private Fixture activated() throws Exception {
-        var a=login(usernameA);String student=create(a,"Report Demo");var plan=body(a.send("PUT","/students/"+student+"/plan",json.writeValueAsString(Map.of("entries",List.of(Map.of("activityId","object-recognition","activityVersion",1),Map.of("activityId","daily-sequences","activityVersion",1)))),"\"0\"",true));String context=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();
-        var prepared=a.send("POST","/learning-contexts",json.writeValueAsString(Map.of("contextId",context,"studentId",student,"planRevisionId",plan.get("revisionId"),"expectedProfileVersion",1,"deviceId",device)),null,true);assertEquals(201,prepared.statusCode());var bundle=body(a.send("GET","/learning-contexts/"+context+"/bundle",null,null,false));String digest=(String)body(prepared).get("bundleDigest");assertEquals(200,a.send("POST","/learning-contexts/"+context+"/activate",json.writeValueAsString(Map.of("bundleDigest",digest)),null,true).statusCode());a.csrf=(String)body(a.send("GET","/auth/csrf",null,null,false)).get("token");return new Fixture(a,student,context,device,digest,bundle);
+        var a=login(usernameA);ensureDeviceHeadroom(a);
+        String student=create(a,"Report Demo");body(a.send("PUT","/students/"+student+"/plan",json.writeValueAsString(Map.of("entries",List.of(Map.of("activityId","object-recognition","activityVersion",1),Map.of("activityId","daily-sequences","activityVersion",1)))),"\"0\"",true));
+        String context=UUID.randomUUID().toString(),device=UUID.randomUUID().toString();
+        var tokenResp=a.send("POST","/classroom/pairing-tokens","{\"suggestedLabel\":\"Report Tablet\"}",null,true);assertEquals(201,tokenResp.statusCode());
+        var kiosk=new State();kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        var pairResp=kiosk.send("POST","/kiosk/pair",json.writeValueAsString(Map.of("code",body(tokenResp).get("shortCode"),"deviceId",device)),null,true);assertEquals(200,pairResp.statusCode());
+        kiosk.csrf=(String)body(kiosk.send("GET","/auth/csrf",null,null,false)).get("token");
+        String classroomDevice=(String)body(pairResp).get("classroomDeviceId");
+        var assigned=a.send("POST","/classroom/devices/"+classroomDevice+"/assign",json.writeValueAsString(Map.of("studentId",student,"contextId",context)),null,true);assertEquals(201,assigned.statusCode());
+        String digest=(String)((Map<?,?>)body(assigned).get("context")).get("bundleDigest");
+        var bundle=body(a.send("GET","/learning-contexts/"+context+"/bundle",null,null,false));
+        assertEquals(200,kiosk.send("POST","/kiosk/contexts/"+context+"/activate",json.writeValueAsString(Map.of("bundleDigest",digest)),null,true).statusCode());
+        return new Fixture(kiosk,student,context,device,digest,bundle);
+    }
+    private void ensureDeviceHeadroom(State owner) throws Exception {
+        var items=(List<?>)body(owner.send("GET","/classroom/devices",null,null,false)).get("devices");
+        while(items.size()>=8){
+            String oldest=(String)((Map<?,?>)items.getFirst()).get("classroomDeviceId");
+            assertEquals(204,owner.send("DELETE","/classroom/devices/"+oldest,null,null,true).statusCode());
+            items=(List<?>)body(owner.send("GET","/classroom/devices",null,null,false)).get("devices");
+        }
     }
     private List<Map<?,?>> gold() throws Exception {try(var input=getClass().getClassLoader().getResourceAsStream("evidence-fixtures/golden-attempts.json")){return ((List<?>)json.readValue(input,Map.class).get("cases")).stream().<Map<?,?>>map(v->(Map<?,?>)v).toList();}}
     private Map<String,Object> sample(int index,Fixture f) throws Exception {Map<String,Object> p=json.readValue(json.writeValueAsString(gold().get(index).get("request")),Map.class);p.put("attemptId",UUID.randomUUID().toString());p.put("contextId",f.context);p.put("deviceId",f.device);return p;}

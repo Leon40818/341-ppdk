@@ -57,8 +57,7 @@ export interface paths {
         put?: never;
         /**
          * Authenticate and rotate session credential
-         * @description Requires anonymous/current CSRF. Replaces old credential; generic invalid-credential response. Teacher re-entry is online only.
-         *     Requires CSRF even anonymous. Successful credential upgrade rotates opaque cookie and CSRF; does not close the old ACTIVE context. Invalid credentials use generic 401; rate-limit 429. LEARNER sessions receive ROLE_FORBIDDEN without revocation; use the known Context teacher-session endpoint.
+         * @description Requires anonymous or teacher session cookie and synchronizer CSRF. KIOSK sessions receive 403 ROLE_FORBIDDEN without revocation (use /kiosk/unpair-self for guarded physical exit). Successful teacher login rotates opaque cookie and CSRF.
          */
         post: operations["login"];
         delete?: never;
@@ -78,7 +77,7 @@ export interface paths {
         put?: never;
         /**
          * Register teacher account with rotatable system secret and issue teacher session
-         * @description Public auth operation requiring anonymous or teacher session cookie and synchronizer CSRF. LEARNER sessions receive 403 ROLE_FORBIDDEN without revocation. Applies IP sliding-window rate limit (429 RATE_LIMITED with Retry-After), verifies registrationKey in constant time against live rotatable system_secret (403 INVALID_REGISTRATION_SECRET), checks normalized username uniqueness (409 USERNAME_TAKEN), hashes password with {bcrypt} cost 12 outside DB write TX, inserts teacher account, rotates session cookie and CSRF to TEACHER mode, and returns 201 SessionView. Refresh GET /auth/csrf before next mutation.
+         * @description Public auth operation requiring anonymous or teacher session cookie and synchronizer CSRF. KIOSK sessions receive 403 ROLE_FORBIDDEN without revocation. Verifies rotatable registrationKey and issues TEACHER session.
          */
         post: operations["registerTeacher"];
         delete?: never;
@@ -98,8 +97,7 @@ export interface paths {
         put?: never;
         /**
          * Invalidate current online session
-         * @description Does not automatically delete any offline pending data. UI warns before leaving.
-         *     Revoke persisted session and expire cookie. Does not close learning context or delete pending data. Requires live session and CSRF.
+         * @description TEACHER + CSRF required (KIOSK receives 403 ROLE_FORBIDDEN). Revokes current teacher browser session and immediately evicts its SSE streams without closing active classroom LearningContexts or unpairing Kiosk tablets (BR-46).
          */
         post: operations["logout"];
         delete?: never;
@@ -226,27 +224,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/learning-contexts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Prepare owned immutable learning context
-         * @description Client contextId is idempotency key. Same request replay 200; changed content 409. No new context for archived student; profile and plan versions checked.
-         *     TEACHER owner; stable contextId binds exact student/profile/plan. Identical request returns 200 existing PREPARED/ACTIVE/CLOSED context without re-opening; changed request 409. Archived student cannot create new context. Existing contextId is resolved and authorized before latest profile/plan checks: identical original prepare input returns the retained object even after edit/archive; this never reopens CLOSED or bypasses activation checks.
-         */
-        post: operations["prepareContext"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/learning-contexts/{contextId}": {
         parameters: {
             query?: never;
@@ -256,8 +233,7 @@ export interface paths {
         };
         /**
          * Read authorized context metadata
-         * @description Read authorized context metadata
-         *     See per-operation behavior in docs/domain/use-cases.md and OpenSpec capability specs.
+         * @description Owner TEACHER or bound PAIRED KIOSK where classroom_device.current_context_id == contextId (PREPARED or ACTIVE).
          */
         get: operations["readContext"];
         put?: never;
@@ -277,54 +253,11 @@ export interface paths {
         };
         /**
          * Read authorized immutable bundle
-         * @description Teacher must own it; learner must be bound to this ACTIVE context. Caller stores authorized learning snapshot in IndexedDB; Service Worker must not cache generic private API.
-         *     See per-operation behavior in docs/domain/use-cases.md and OpenSpec capability specs.
+         * @description Owner TEACHER or bound PAIRED KIOSK where classroom_device.current_context_id == contextId (PREPARED or ACTIVE).
          */
         get: operations["readBundle"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/learning-contexts/{contextId}/activate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Atomically activate and remove teacher privileges
-         * @description TEACHER activates PREPARED after resource/latest-version checks, or re-enters an owned ACTIVE unarchived context with its existing snapshot. CLOSED cannot reactivate. Already-bound LEARNER may only replay same context/digest. Database session mode downgraded without rotating credential, csrf refreshed. A different learner/context is denied. GET /auth/session resolves lost response.
-         *     First activation: owner TEACHER, unarchived student, current plan/profile and matching bundleDigest, atomic ACTIVE+session downgrade+CSRF replacement. Existing ACTIVE: bound LEARNER replay or owner TEACHER re-entry if unarchived, frozen bundle retained. CLOSED denied; other active context 409. Read session/context after lost response.
-         */
-        post: operations["activateContext"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/learning-contexts/{contextId}/close": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Close owned context without deleting history
-         * @description Idempotent; PREPARED or ACTIVE becomes CLOSED. Requires online teacher reauthentication. UI must durably finalize any local in-progress attempt before closing; server cannot inspect another device offline. Closed PREPARED never accepts history. Owning teacher may recover previously ACTIVE history.
-         *     Owner TEACHER only, idempotent close PREPARED/ACTIVE/CLOSED. Client must durably finalize local work first; backend cannot verify that browser fact. Serializes with ingestion. No implicit logout or plan replacement.
-         */
-        post: operations["closeContext"];
         delete?: never;
         options?: never;
         head?: never;
@@ -346,8 +279,7 @@ export interface paths {
         get: operations["readAttempt"];
         /**
          * Accept immutable terminal evidence
-         * @description Stable UUID in path and body. Learner restricted to ACTIVE bound context; owning teacher can recover previously activated history. Server replays evidence and commits attempt/items/reward in one transaction. Same canonical body ->200 original receipt, changed body ->409. Max body 1MiB.
-         *     Bound LEARNER only for ACTIVE context, or owner TEACHER for any previously activated context including CLOSED/archive history. Expired principal denied. Same canonical body ->200 original receipt (replayed=true), new ->201, changed body ->409. Unique race requires complete rollback then reauthorization/read in new transaction. For an existing attemptId, authorize against its persisted context/student before comparing canonical body, not against the new body contextId. Authorized different structured content is 409 even if new contextId does not exist; another owner is 404.
+         * @description Accept immutable terminal evidence (max 1 MiB). Owner TEACHER for any previously activated context, or bound PAIRED KIOSK under BR-41 (context.ownerTeacherId == device.ownerTeacherId && context.deviceId == device.deviceId && context.activatedAt != null && context.createdAt >= device.pairedAt — retained across graceful/force release until UNPAIRED).
          */
         put: operations["putAttempt"];
         post?: never;
@@ -418,7 +350,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/learning-contexts/{contextId}/teacher-session": {
+    "/classroom/pairing-tokens": {
         parameters: {
             query?: never;
             header?: never;
@@ -428,17 +360,81 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Authenticate the original teacher of the current learner Context
-         * @description Current LEARNER and CSRF required. Verify the exact bound ACTIVE Context first (missing or mismatched Context returns 404 RESOURCE_NOT_FOUND), then authenticate credentials and verify the original Context owner before any revocation. Invalid credentials and valid credentials of another teacher both return generic 401 INVALID_CREDENTIALS with learner unchanged to eliminate cross-teacher credential oracle (see docs/adr/ADR-0001-stage4-remediation-decisions.md). On success atomically revoke only current browser principal, set a fresh TEACHER session cookie and CSRF, return SessionView. No Context or attempt data changes; other browsers are unaffected. Refresh GET /auth/csrf before the next mutation. Retrying after success with the old credential is not idempotent.
+         * Issue short-lived single-use tablet pairing QR token and 6-character code
+         * @description Owner TEACHER + CSRF required. Enforces per-teacher paired tablet cap (default 10, 409 DEVICE_LIMIT_REACHED). Generates >=128-bit CSPRNG URL token and 6-character Crockford-style short code, stores only SHA-256 digests with 10-minute TTL, and returns raw invitation material once with Cache-Control: no-store.
          */
-        post: operations["createContextTeacherSession"];
+        post: operations["issuePairingToken"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/learning-contexts/{contextId}/resume": {
+    "/classroom/pairing-tokens/{tokenId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an unconsumed pairing invitation token early
+         * @description Owner TEACHER + CSRF required. Marks unconsumed token revoked; cross-teacher returns 404 RESOURCE_NOT_FOUND.
+         */
+        delete: operations["revokePairingToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classroom/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List paired classroom tablets with live state, online freshness, assignment, and open help request
+         * @description Owner TEACHER required. Returns all PAIRED tablets ordered by paired_at ASC with online computed via GREATEST(device.last_seen_at, live.updated_at) >= now - 45s without bumping device version.
+         */
+        get: operations["listClassroomDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classroom/devices/{classroomDeviceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Immediately unpair a classroom tablet, close active context, revoke Kiosk session, and evict SSE
+         * @description Owner TEACHER + CSRF required (BR-42). Tx 1 marks classroom_device UNPAIRED (instantaneously invalidating Kiosk auth), closes any PREPARED/ACTIVE context, resolves open help request, and afterCommit evicts Kiosk SSE + runs post-commit Tx 2 to stamp browser_session.revoked_at with zero AB-BA lock cycle.
+         */
+        delete: operations["unpairClassroomDevice"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a paired classroom tablet label with If-Match optimistic concurrency
+         * @description Owner TEACHER + If-Match + CSRF required. Bumps classroom_device.version and notifies connected SSE streams afterCommit.
+         */
+        patch: operations["renameClassroomDevice"];
+        trace?: never;
+    };
+    "/classroom/devices/{classroomDeviceId}/assign": {
         parameters: {
             query?: never;
             header?: never;
@@ -448,10 +444,310 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Resume the same ACTIVE Context with a fresh learner principal
-         * @description Original owner TEACHER and CSRF required. ACTIVE Context only; PREPARED returns 403 CONTEXT_NOT_ACTIVATED, CLOSED returns 409 CONTEXT_CLOSED, archived student returns 409 STUDENT_ARCHIVED. Current profile/plan versions do not rebuild or replace the frozen bundle. Atomically revoke only current browser principal and set a fresh LEARNER cookie/CSRF bound to this Context; other browsers and Context/attempt rows are unchanged. Return SessionView and refresh GET /auth/csrf before next mutation. No body; retries with revoked credentials are not idempotent.
+         * Remotely dispatch a student saved learning plan to a paired classroom tablet
+         * @description Owner TEACHER + CSRF required (BR-36, BR-37). Client supplies contextId for idempotent retry (200 on same replay, 201 on create). Runs lock-free BE-07 media SHA-256 verification before DB locks, rejects 0-entry plans (409 EMPTY_LEARNING_PLAN), freezes LearningContext with device_id = classroom_device.device_id, and pushes assignment_ready to Kiosk SSE afterCommit.
          */
-        post: operations["resumeContext"];
+        post: operations["assignStudentToDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classroom/devices/{classroomDeviceId}/cancel-assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an unactivated PREPARED dispatch and return tablet to Kiosk Standby
+         * @description Owner TEACHER + CSRF required (BR-44). Closes PREPARED context with activated_at = null (zero phantom reporting history) and clears device.
+         */
+        post: operations["cancelDeviceAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classroom/devices/{classroomDeviceId}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Gracefully request or force-close active student session and release tablet to Standby
+         * @description Owner TEACHER + CSRF required (BR-41, BR-44). PREPARED contexts close immediately. ACTIVE contexts with force=false set release_requested_at and push release_requested so online tablets flush attempts before release-ack; force=true closes context and returns device to Standby immediately while retaining BR-41 historical upload authorization until unpair.
+         */
+        post: operations["releaseClassroomDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classroom/devices/{classroomDeviceId}/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read full-screen read-only observation snapshot including live state and frozen LearningBundle
+         * @description Owner TEACHER required. Returns device status, latest semantic liveState, openHelpRequest, and active frozen LearningBundle.
+         */
+        get: operations["readDeviceObservationSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classroom/help-requests/{helpRequestId}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge a learner Ask-Teacher alert and notify the student tablet calmly
+         * @description Owner TEACHER + CSRF required. Transitions OPEN -> ACKNOWLEDGED (idempotent on ACKNOWLEDGED) and pushes help_acknowledged.
+         */
+        post: operations["acknowledgeHelpRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classroom/help-requests/{helpRequestId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve an open or acknowledged learner help alert
+         * @description Owner TEACHER + CSRF required. Transitions OPEN/ACKNOWLEDGED -> RESOLVED (idempotent) and pushes help_resolved.
+         */
+        post: operations["resolveHelpRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/classroom/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open unbuffered real-time teacher SSE stream for paired tablets, live states, and help alerts
+         * @description Owner TEACHER required (max 5 concurrent streams per teacher). Emits text/event-stream with X-Accel-Buffering: no, 15-second keepalive comments, and immediate session-indexed eviction on logout or session expiry.
+         */
+        get: operations["streamClassroomEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kiosk/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redeem QR pairing token or 6-character short code and establish least-privilege KIOSK session
+         * @description Public for ANONYMOUS or existing KIOSK sessions (BR-33, BR-34, BR-43); TEACHER sessions receive 403 ROLE_FORBIDDEN. Requires synchronizer CSRF, enforces 60/5m IP burst limit and 10 failed attempts/5m failure-only IP rate limit, atomically redeems single-use token FOR UPDATE, unpairs any prior PAIRED row for the browser/cookie on re-pair, enforces max-paired-devices cap (default 10), rotates into a 12-hour KIOSK cookie + CSRF, and returns KIOSK SessionView.
+         */
+        post: operations["pairKioskDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kiosk/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read bound Kiosk tablet assignment, release flag, and active help request state
+         * @description PAIRED KIOSK session required. Hydrates Standby vs PREPARED/ACTIVE learning context and graceful release state.
+         */
+        get: operations["readKioskState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kiosk/contexts/{contextId}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate dispatched PREPARED learning context on the bound Kiosk tablet after asset verification
+         * @description PAIRED KIOSK session + CSRF required (BR-38). Requires classroom_device.current_context_id == contextId and matching bundleDigest. If CONTEXT_STALE, STUDENT_ARCHIVED, or ACTIVE_CONTEXT_EXISTS occurs during activation, the server auto-closes the PREPARED context (activated_at = null) and returns classroom_device to Standby before returning 409 so the tablet never wedges in PREPARING.
+         */
+        post: operations["activateKioskContext"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kiosk/live-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upsert single-row live screen observation mirror for the bound Kiosk tablet
+         * @description PAIRED KIOSK session + CSRF required (BR-40; 60 req/min/device rate limit). Performs single-row UPSERT (<= 4 KiB JSON) without bumping classroom_device.version and fans out device_live_state to owning teacher SSE afterCommit.
+         */
+        put: operations["updateKioskLiveState"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kiosk/help-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Idempotently raise or fetch distraction-free learner Ask-Teacher help request
+         * @description PAIRED KIOSK session + CSRF required (BR-39). At most one OPEN/ACKNOWLEDGED request per device; pushes help_requested afterCommit.
+         */
+        post: operations["requestKioskHelp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kiosk/help-request/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel/resolve active help request when learner taps Continue learning
+         * @description PAIRED KIOSK session + CSRF required. Resolves any OPEN/ACKNOWLEDGED help request idempotently and notifies teacher SSE.
+         */
+        post: operations["cancelKioskHelp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kiosk/release-ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge graceful release after settling local drafts and return tablet to Kiosk Standby
+         * @description PAIRED KIOSK session + CSRF required. Closes bound context, clears current assignment pointers, and returns Standby KioskStateResponse.
+         */
+        post: operations["acknowledgeKioskRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kiosk/unpair-self": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Guarded adult emergency physical exit from Kiosk mode using owning teacher credentials
+         * @description PAIRED KIOSK session + CSRF required. Reuses LoginAttemptLimiter and non-oracle BCrypt-outside-DB-locks verification against owning teacher account; wrong or other-teacher credentials return generic 401 INVALID_CREDENTIALS without revoking Kiosk. Valid owning teacher credentials unpair device, close context, revoke Kiosk session, and clear cookie.
+         */
+        post: operations["unpairKioskSelf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kiosk/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open unbuffered real-time Kiosk SSE stream for remote assignments, releases, and help acknowledgements
+         * @description PAIRED KIOSK session required (max 2 concurrent streams per device). Emits text/event-stream with X-Accel-Buffering: no, 15-second keepalive comments, and immediate closure upon unpair or expiry.
+         */
+        get: operations["streamKioskEvents"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -475,6 +771,10 @@ export interface components {
                 path: string;
                 message: string;
             }[];
+            /** @description Optional structured RFC 7807 extension metadata (e.g., activeDeviceLabel on ACTIVE_CONTEXT_EXISTS). */
+            extensions?: {
+                [key: string]: string | number | boolean;
+            };
         };
         /** @description Learner support and instructional language settings. Write payloads default omitted language to 'en'; server responses always emit language ('en' or 'ms'). Legacy 4-key CLOSED bundle_json rows remain valid. */
         SupportSettings: {
@@ -558,9 +858,16 @@ export interface components {
             expiresAt: string;
         } | {
             /** @constant */
-            mode: "LEARNER";
+            mode: "KIOSK";
             /** Format: uuid */
-            contextId: string;
+            ownerTeacherId: string;
+            /** Format: uuid */
+            classroomDeviceId: string;
+            /** Format: uuid */
+            deviceId: string;
+            deviceLabel: string;
+            /** Format: uuid */
+            contextId?: string | null;
             /** Format: date-time */
             expiresAt: string;
         };
@@ -646,17 +953,6 @@ export interface components {
             revisionId: string | null;
             entries: components["schemas"]["PlanEntry"][];
         };
-        PrepareContextRequest: {
-            /** Format: uuid */
-            contextId: string;
-            /** Format: uuid */
-            studentId: string;
-            /** Format: uuid */
-            planRevisionId: string;
-            expectedProfileVersion: number;
-            /** Format: uuid */
-            deviceId: string;
-        };
         ContextInfo: {
             /** Format: uuid */
             contextId: string;
@@ -701,12 +997,12 @@ export interface components {
         ActivateRequest: {
             bundleDigest: string;
         };
-        /** @description Teacher authorization is removed in the same transaction as activation. Lost response is resolved using GET /auth/session; no offline guessing. */
+        /** @description Confirms KIOSK activation of a dispatched PREPARED learning context after bundleDigest and resource verification. */
         ActivationReceipt: {
             /** Format: uuid */
             contextId: string;
             /** @constant */
-            mode: "LEARNER";
+            mode: "KIOSK";
             /** Format: date-time */
             activatedAt: string;
             replayed: boolean;
@@ -908,6 +1204,231 @@ export interface components {
             pageSize: number;
             total: number;
         };
+        IssuePairingTokenRequest: {
+            suggestedLabel?: string | null;
+        };
+        PairingTokenIssued: {
+            /** Format: uuid */
+            tokenId: string;
+            token: string;
+            shortCode: string;
+            pairUrlPath: string;
+            suggestedLabel: string | null;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        PairKioskDeviceRequest: {
+            code: string;
+            /** Format: uuid */
+            deviceId: string;
+            label?: string | null;
+        };
+        RenameClassroomDeviceRequest: {
+            label: string;
+        };
+        AssignDeviceRequest: {
+            /** Format: uuid */
+            studentId: string;
+            /** Format: uuid */
+            contextId: string;
+        };
+        ReleaseDeviceRequest: {
+            /** @default false */
+            force: boolean;
+        };
+        CreateHelpRequest: {
+            /**
+             * @default learner_button
+             * @enum {string}
+             */
+            reason: "learner_button" | "attempt_pause" | "plan" | "result" | "all_ended" | "recovery";
+        };
+        LiveStageMirror: {
+            selectedChoiceId: string | null;
+            orderedChoiceIds: string[];
+            helpStep: number;
+            hinted: boolean;
+            demonstrated: boolean;
+            terminal: boolean;
+            /** @enum {string} */
+            feedbackKind: "NONE" | "TRY_AGAIN" | "CORRECT" | "DEMO_COMPLETED";
+            /** @enum {string} */
+            blockReason: "NONE" | "BUDGET" | "RESOURCE";
+            soundEnabled: boolean;
+            paused: boolean;
+        };
+        ResultMirrorSummary: {
+            /** @enum {string} */
+            state: "completed" | "finished_with_skips" | "ended_early";
+            /** @enum {string|null} */
+            rewardKind: "STAR" | "LEAF" | null;
+            skippedItems: number;
+            resting: boolean;
+        };
+        LiveStateUpdateRequest: {
+            /** @enum {string} */
+            screen: "STANDBY" | "PREPARING" | "PLAN" | "ATTEMPT" | "RESULT" | "BREAK" | "ASKING_TEACHER";
+            /** Format: uuid */
+            contextId?: string | null;
+            activityId?: string | null;
+            activityVersion?: number | null;
+            /** Format: uuid */
+            attemptId?: string | null;
+            itemIndex?: number | null;
+            itemCount?: number | null;
+            displaySeed?: string | null;
+            stage?: components["schemas"]["LiveStageMirror"] | null;
+            planActivityStates?: {
+                [key: string]: "LATER" | "UP_NEXT" | "IN_PROGRESS" | "FINISHED" | "ENDED_EARLY";
+            } | null;
+            resultSummary?: components["schemas"]["ResultMirrorSummary"] | null;
+            /** Format: date-time */
+            lastInteractionAt: string;
+        };
+        DeviceLiveState: {
+            /** Format: uuid */
+            classroomDeviceId: string;
+            /** @enum {string} */
+            screen: "STANDBY" | "PREPARING" | "PLAN" | "ATTEMPT" | "RESULT" | "BREAK" | "ASKING_TEACHER";
+            /** Format: uuid */
+            contextId: string | null;
+            activityId: string | null;
+            activityVersion: number | null;
+            /** Format: uuid */
+            attemptId: string | null;
+            itemIndex: number | null;
+            itemCount: number | null;
+            displaySeed: string | null;
+            stage: components["schemas"]["LiveStageMirror"] | null;
+            planActivityStates: {
+                [key: string]: "LATER" | "UP_NEXT" | "IN_PROGRESS" | "FINISHED" | "ENDED_EARLY";
+            } | null;
+            resultSummary: components["schemas"]["ResultMirrorSummary"] | null;
+            /** Format: date-time */
+            lastInteractionAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        HelpRequestView: {
+            /** Format: uuid */
+            helpRequestId: string;
+            /** Format: uuid */
+            classroomDeviceId: string;
+            deviceLabel: string;
+            /** Format: uuid */
+            contextId: string | null;
+            /** Format: uuid */
+            studentId: string | null;
+            studentAlias: string | null;
+            /** @enum {string} */
+            status: "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
+            /** @enum {string} */
+            reason: "learner_button" | "attempt_pause" | "plan" | "result" | "all_ended" | "recovery";
+            /** Format: date-time */
+            requestedAt: string;
+            /** Format: date-time */
+            acknowledgedAt: string | null;
+            /** Format: date-time */
+            resolvedAt: string | null;
+        };
+        AssignedStudentSummary: {
+            /** Format: uuid */
+            id: string;
+            alias: string;
+            /** @enum {string} */
+            avatarKey: "AVATAR_1" | "AVATAR_2";
+            /** @enum {string} */
+            language: "en" | "ms";
+        };
+        AssignedContextSummary: {
+            /** Format: uuid */
+            contextId: string;
+            /** @enum {string} */
+            status: "PREPARED" | "ACTIVE" | "CLOSED";
+            bundleDigest: string;
+            plannedActivityCount: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            activatedAt: string | null;
+        };
+        ClassroomDeviceView: {
+            /** Format: uuid */
+            classroomDeviceId: string;
+            /** Format: uuid */
+            ownerTeacherId: string;
+            /** Format: uuid */
+            deviceId: string;
+            label: string;
+            /** @enum {string} */
+            status: "PAIRED" | "UNPAIRED";
+            online: boolean;
+            /** Format: date-time */
+            pairedAt: string;
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** Format: date-time */
+            releaseRequestedAt: string | null;
+            version: number;
+            currentStudent: components["schemas"]["AssignedStudentSummary"] | null;
+            currentContext: components["schemas"]["AssignedContextSummary"] | null;
+            liveState: components["schemas"]["DeviceLiveState"] | null;
+            openHelpRequest: components["schemas"]["HelpRequestView"] | null;
+        };
+        ClassroomDeviceListResponse: {
+            devices: components["schemas"]["ClassroomDeviceView"][];
+            maxPairedDevices: number;
+            /** Format: date-time */
+            serverTime: string;
+        };
+        DeviceAssignmentResponse: {
+            device: components["schemas"]["ClassroomDeviceView"];
+            context: components["schemas"]["ContextInfo"];
+            replayed: boolean;
+        };
+        DeviceObservationSnapshot: {
+            device: components["schemas"]["ClassroomDeviceView"];
+            liveState: components["schemas"]["DeviceLiveState"] | null;
+            openHelpRequest: components["schemas"]["HelpRequestView"] | null;
+            bundle: components["schemas"]["LearningBundle"] | null;
+            /** Format: date-time */
+            serverTime: string;
+        };
+        KioskStateResponse: {
+            /** Format: uuid */
+            classroomDeviceId: string;
+            /** Format: uuid */
+            ownerTeacherId: string;
+            /** Format: uuid */
+            deviceId: string;
+            deviceLabel: string;
+            /** Format: uuid */
+            contextId: string | null;
+            /** @enum {string|null} */
+            contextStatus: "PREPARED" | "ACTIVE" | "CLOSED" | null;
+            bundleDigest: string | null;
+            studentAlias: string | null;
+            releaseRequested: boolean;
+            /** Format: date-time */
+            releaseRequestedAt: string | null;
+            activeHelpRequest: components["schemas"]["HelpRequestView"] | null;
+            /** Format: date-time */
+            serverTime: string;
+        };
+        ClassroomStreamEvent: {
+            /** @enum {string} */
+            eventType: "connected" | "device_paired" | "device_updated" | "device_unpaired" | "device_live_state" | "assignment_ready" | "assignment_cancelled" | "release_requested" | "device_released" | "help_requested" | "help_acknowledged" | "help_updated" | "help_resolved";
+            /** Format: date-time */
+            occurredAt: string;
+            /** Format: uuid */
+            classroomDeviceId?: string | null;
+            /** Format: uuid */
+            contextId?: string | null;
+            device?: components["schemas"]["ClassroomDeviceView"] | null;
+            kioskState?: components["schemas"]["KioskStateResponse"] | null;
+            liveState?: components["schemas"]["DeviceLiveState"] | null;
+            helpRequest?: components["schemas"]["HelpRequestView"] | null;
+        };
     };
     responses: never;
     parameters: {
@@ -928,6 +1449,9 @@ export interface components {
         ActivityFilter: string;
         /** @description Instructional language ('en' or 'ms'; defaults to 'en' on catalog listing). */
         ActivityLocale: "en" | "ms";
+        TokenId: string;
+        ClassroomDeviceId: string;
+        HelpRequestId: string;
     };
     requestBodies: never;
     headers: never;
@@ -2112,126 +2636,6 @@ export interface operations {
             };
         };
     };
-    prepareContext: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PrepareContextRequest"];
-            };
-        };
-        responses: {
-            /** @description Same prepare request replayed */
-            200: {
-                headers: {
-                    /** @description Private API responses are never cached. */
-                    "Cache-Control"?: "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContextInfo"];
-                };
-            };
-            /** @description Prepare owned immutable learning context */
-            201: {
-                headers: {
-                    /** @description Private API responses are never cached. */
-                    "Cache-Control"?: "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContextInfo"];
-                };
-            };
-            /** @description Malformed JSON, UUID, query or header syntax */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Role denied or CSRF invalid */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not found or not owned */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Conflicting immutable content/context */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Request body exceeds transport cap */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Invalid content/evidence */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unexpected internal failure; no stack trace or SQL disclosed */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Database unavailable or bounded transaction retries exhausted */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     readContext: {
         parameters: {
             query?: never;
@@ -2361,215 +2765,6 @@ export interface operations {
             };
             /** @description Not found or not owned */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unexpected internal failure; no stack trace or SQL disclosed */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Database unavailable or bounded transaction retries exhausted */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    activateContext: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
-            };
-            path: {
-                contextId: components["parameters"]["ContextId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ActivateRequest"];
-            };
-        };
-        responses: {
-            /** @description Atomically activate and remove teacher privileges */
-            200: {
-                headers: {
-                    /** @description Private API responses are never cached. */
-                    "Cache-Control"?: "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ActivationReceipt"];
-                };
-            };
-            /** @description Malformed JSON, UUID, query or header syntax */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Role denied or CSRF invalid */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not found or not owned */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Conflicting immutable content/context */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Request body exceeds transport cap */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Invalid content/evidence */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unexpected internal failure; no stack trace or SQL disclosed */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Database unavailable or bounded transaction retries exhausted */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    closeContext: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
-            };
-            path: {
-                contextId: components["parameters"]["ContextId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Close owned context without deleting history */
-            200: {
-                headers: {
-                    /** @description Private API responses are never cached. */
-                    "Cache-Control"?: "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContextInfo"];
-                };
-            };
-            /** @description Malformed JSON, UUID, query or header syntax */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Role denied or CSRF invalid */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not found or not owned */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Request body exceeds transport cap */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Structurally valid JSON with invalid request fields */
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3089,7 +3284,1358 @@ export interface operations {
             };
         };
     };
-    createContextTeacherSession: {
+    issuePairingToken: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssuePairingTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Single-use pairing token and short code issued */
+            201: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairingTokenIssued"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Domain state conflict (DEVICE_LIMIT_REACHED / DEVICE_BUSY / EMPTY_LEARNING_PLAN / ACTIVE_CONTEXT_EXISTS / CONTEXT_STALE / STUDENT_ARCHIVED / BUNDLE_MISMATCH / CONTEXT_CLOSED) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokePairingToken: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path: {
+                tokenId: components["parameters"]["TokenId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pairing token revoked */
+            204: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Resource not found or not owned by caller (RESOURCE_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listClassroomDevices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paired classroom devices and supervision status */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassroomDeviceListResponse"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unpairClassroomDevice: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path: {
+                classroomDeviceId: components["parameters"]["ClassroomDeviceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Classroom device unpaired and Kiosk session revoked */
+            204: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Resource not found or not owned by caller (RESOURCE_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renameClassroomDevice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Quoted current version, including "0" for a new empty plan. */
+                "If-Match": components["parameters"]["IfMatch"];
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path: {
+                classroomDeviceId: components["parameters"]["ClassroomDeviceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameClassroomDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated classroom device */
+            200: {
+                headers: {
+                    /** @description Quoted optimistic concurrency version. */
+                    ETag?: string;
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassroomDeviceView"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Resource not found or not owned by caller (RESOURCE_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Optimistic concurrency version mismatch (VERSION_MISMATCH) */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match header is required (PRECONDITION_REQUIRED) */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    assignStudentToDevice: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path: {
+                classroomDeviceId: components["parameters"]["ClassroomDeviceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Idempotent replay of existing dispatch on this tablet */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceAssignmentResponse"];
+                };
+            };
+            /** @description Student learning plan frozen and dispatched to tablet */
+            201: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceAssignmentResponse"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Resource not found or not owned by caller (RESOURCE_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Domain state conflict (DEVICE_LIMIT_REACHED / DEVICE_BUSY / EMPTY_LEARNING_PLAN / ACTIVE_CONTEXT_EXISTS / CONTEXT_STALE / STUDENT_ARCHIVED / BUNDLE_MISMATCH / CONTEXT_CLOSED) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelDeviceAssignment: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path: {
+                classroomDeviceId: components["parameters"]["ClassroomDeviceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Prepared dispatch cancelled and device returned to Standby */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassroomDeviceView"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Resource not found or not owned by caller (RESOURCE_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Domain state conflict (DEVICE_LIMIT_REACHED / DEVICE_BUSY / EMPTY_LEARNING_PLAN / ACTIVE_CONTEXT_EXISTS / CONTEXT_STALE / STUDENT_ARCHIVED / BUNDLE_MISMATCH / CONTEXT_CLOSED) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    releaseClassroomDevice: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path: {
+                classroomDeviceId: components["parameters"]["ClassroomDeviceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Release requested or completed */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassroomDeviceView"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Resource not found or not owned by caller (RESOURCE_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readDeviceObservationSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                classroomDeviceId: components["parameters"]["ClassroomDeviceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read-only device observation snapshot */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceObservationSnapshot"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Resource not found or not owned by caller (RESOURCE_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    acknowledgeHelpRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path: {
+                helpRequestId: components["parameters"]["HelpRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Help request acknowledged */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelpRequestView"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Resource not found or not owned by caller (RESOURCE_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Domain state conflict (DEVICE_LIMIT_REACHED / DEVICE_BUSY / EMPTY_LEARNING_PLAN / ACTIVE_CONTEXT_EXISTS / CONTEXT_STALE / STUDENT_ARCHIVED / BUNDLE_MISMATCH / CONTEXT_CLOSED) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resolveHelpRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path: {
+                helpRequestId: components["parameters"]["HelpRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Help request resolved */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelpRequestView"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Resource not found or not owned by caller (RESOURCE_NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    streamClassroomEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unbuffered Server-Sent Events stream of ClassroomStreamEvent JSON frames */
+            200: {
+                headers: {
+                    /** @description Disables proxy caching and compression buffering for SSE. */
+                    "Cache-Control"?: "no-cache, no-store, no-transform";
+                    /** @description Disables Nginx reverse-proxy response buffering for real-time SSE frames. */
+                    "X-Accel-Buffering"?: "no";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limited (RATE_LIMITED; includes Retry-After header) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pairKioskDevice: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PairKioskDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Device paired and session rotated to KIOSK mode */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionView"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Domain state conflict (DEVICE_LIMIT_REACHED / DEVICE_BUSY / EMPTY_LEARNING_PLAN / ACTIVE_CONTEXT_EXISTS / CONTEXT_STALE / STUDENT_ARCHIVED / BUNDLE_MISMATCH / CONTEXT_CLOSED) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limited (RATE_LIMITED; includes Retry-After header) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readKioskState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current Kiosk operational state */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KioskStateResponse"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    activateKioskContext: {
         parameters: {
             query?: never;
             header: {
@@ -3102,11 +4648,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoginRequest"];
+                "application/json": components["schemas"]["ActivateRequest"];
             };
         };
         responses: {
-            /** @description Authenticate and rotate session credential */
+            /** @description Dispatched context activated in KIOSK mode */
             200: {
                 headers: {
                     /** @description Private API responses are never cached. */
@@ -3114,10 +4660,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionView"];
+                    "application/json": components["schemas"]["ActivationReceipt"];
                 };
             };
-            /** @description Malformed JSON, UUID, query or header syntax */
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3126,7 +4672,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authentication required, invalid credentials, or credentials do not belong to the original Context teacher */
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3135,7 +4681,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Role or CSRF denied; closed Context returns CONTEXT_CLOSED, prepared Context CONTEXT_NOT_ACTIVATED */
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3144,7 +4690,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Context not found or does not match the bound learner session */
+            /** @description Resource not found or not owned by caller (RESOURCE_NOT_FOUND) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3153,7 +4699,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Request body exceeds transport cap */
+            /** @description Domain state conflict (DEVICE_LIMIT_REACHED / DEVICE_BUSY / EMPTY_LEARNING_PLAN / ACTIVE_CONTEXT_EXISTS / CONTEXT_STALE / STUDENT_ARCHIVED / BUNDLE_MISMATCH / CONTEXT_CLOSED) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -3162,7 +4717,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Structurally valid JSON with invalid request fields */
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3171,16 +4726,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Rate limited */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unexpected internal failure; no stack trace or SQL disclosed */
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -3189,7 +4735,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Database unavailable or bounded transaction retries exhausted */
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -3200,20 +4746,22 @@ export interface operations {
             };
         };
     };
-    resumeContext: {
+    updateKioskLiveState: {
         parameters: {
             query?: never;
             header: {
                 "X-CSRF-TOKEN": components["parameters"]["Csrf"];
             };
-            path: {
-                contextId: components["parameters"]["ContextId"];
-            };
+            path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveStateUpdateRequest"];
+            };
+        };
         responses: {
-            /** @description New learner session for the same Context */
+            /** @description Persisted latest live observation snapshot */
             200: {
                 headers: {
                     /** @description Private API responses are never cached. */
@@ -3221,10 +4769,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionView"];
+                    "application/json": components["schemas"]["DeviceLiveState"];
                 };
             };
-            /** @description Malformed JSON, UUID, query or header syntax */
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3233,7 +4781,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authentication required */
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3242,7 +4790,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Role denied or CSRF invalid */
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3251,25 +4799,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Not found or not owned */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Context closed or student archived */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Request body exceeds transport cap */
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -3278,7 +4808,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Structurally valid JSON with invalid request fields */
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3287,7 +4817,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Unexpected internal failure; no stack trace or SQL disclosed */
+            /** @description Rate limited (RATE_LIMITED; includes Retry-After header) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -3296,7 +4835,446 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Database unavailable or bounded transaction retries exhausted */
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    requestKioskHelp: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateHelpRequest"];
+            };
+        };
+        responses: {
+            /** @description Active learner help request */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelpRequestView"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelKioskHelp: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active help request resolved */
+            204: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    acknowledgeKioskRelease: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Context closed and device returned to Kiosk Standby */
+            200: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KioskStateResponse"];
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unpairKioskSelf: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-TOKEN": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Kiosk unpaired and session cookie cleared */
+            204: {
+                headers: {
+                    /** @description Private API responses are never cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body exceeds transport cap (PAYLOAD_TOO_LARGE) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Structurally valid JSON with invalid request fields (VALIDATION_FAILED) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limited (RATE_LIMITED; includes Retry-After header) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    streamKioskEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unbuffered Server-Sent Events stream of ClassroomStreamEvent JSON frames */
+            200: {
+                headers: {
+                    /** @description Disables proxy caching and compression buffering for SSE. */
+                    "Cache-Control"?: "no-cache, no-store, no-transform";
+                    /** @description Disables Nginx reverse-proxy response buffering for real-time SSE frames. */
+                    "X-Accel-Buffering"?: "no";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Malformed JSON, UUID, query or header syntax (MALFORMED_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required or credentials/token invalid (AUTH_REQUIRED / INVALID_CREDENTIALS / PAIRING_TOKEN_INVALID) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Role denied, origin forbidden, or CSRF invalid (ROLE_FORBIDDEN / ORIGIN_FORBIDDEN / CSRF_INVALID) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limited (RATE_LIMITED; includes Retry-After header) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unexpected internal failure; no stack trace or SQL disclosed (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Database unavailable or bounded transaction retries exhausted (RETRYABLE_FAILURE) */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -26,12 +26,14 @@ public final class ApiProblems {
             code = business.code(); detail = business.getMessage();
             status = switch (code) {
                 case "MALFORMED_REQUEST" -> 400;
-                case "AUTH_REQUIRED", "INVALID_CREDENTIALS" -> 401;
+                case "AUTH_REQUIRED", "INVALID_CREDENTIALS", "PAIRING_TOKEN_INVALID" -> 401;
                 case "CSRF_INVALID", "ORIGIN_FORBIDDEN", "ROLE_FORBIDDEN", "CONTEXT_NOT_ACTIVATED", "INVALID_REGISTRATION_SECRET" -> 403;
                 case "RESOURCE_NOT_FOUND", "ACTIVITY_NOT_FOUND" -> 404;
                 case "METHOD_NOT_ALLOWED" -> 405;
                 case "NOT_ACCEPTABLE" -> 406;
-                case "STUDENT_ARCHIVED", "CONTEXT_STALE", "CONTEXT_CLOSED", "ACTIVE_CONTEXT_EXISTS", "BUNDLE_MISMATCH", "CONTEXT_ID_CONFLICT", "ATTEMPT_CONFLICT", "CONTENT_VERSION_CONFLICT", "USERNAME_TAKEN" -> 409;
+                case "STUDENT_ARCHIVED", "CONTEXT_STALE", "CONTEXT_CLOSED", "ACTIVE_CONTEXT_EXISTS", "BUNDLE_MISMATCH",
+                        "CONTEXT_ID_CONFLICT", "ATTEMPT_CONFLICT", "CONTENT_VERSION_CONFLICT", "USERNAME_TAKEN",
+                        "DEVICE_LIMIT_REACHED", "DEVICE_BUSY", "EMPTY_LEARNING_PLAN" -> 409;
                 case "VERSION_MISMATCH" -> 412;
                 case "PAYLOAD_TOO_LARGE" -> 413;
                 case "PRECONDITION_REQUIRED" -> 428;
@@ -55,6 +57,9 @@ public final class ApiProblems {
         body.put("status", status); body.put("code", code); body.put("detail", detail); body.put("requestId", requestId);
         if (status < 500 && failure instanceof BusinessException b && !b.fieldErrors().isEmpty()) {
             body.put("fieldErrors", b.fieldErrors().entrySet().stream().limit(50).map(e -> Map.of("path", e.getKey(), "message", e.getValue())).toList());
+        }
+        if (status < 500 && failure instanceof BusinessException b && !b.extensions().isEmpty()) {
+            body.put("extensions", b.extensions());
         }
         response.setStatus(status); response.setContentType("application/problem+json");
         if (status >= 500) {

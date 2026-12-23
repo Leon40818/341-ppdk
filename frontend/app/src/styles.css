@@ -14,11 +14,10 @@
 @import './features/shared/Identity.css';
 @import './features/shared/ActivityPresentation.css';
 @import './features/shared/SettingsSummary.css';
-@import './features/teacher/HandoffPresentation.css';
 @import './features/teacher/TeacherPages.css';
 @import './features/teacher/Login.css';
-@import './features/adult/AdultHelp.css';
 @import './features/learning/Learning.css';
+@import './features/classroom/Classroom.css';
 @import './components/ReportMetrics.css';
 @import './features/reporting/ReportingPages.css';
 @import './features/reporting/ReportCharts.css';
