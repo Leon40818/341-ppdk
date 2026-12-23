@@ -6,7 +6,7 @@ let pending:
 export async function acquireLearningLock(
   contextId: string,
   owner: Owner = 'learning',
-  options?: { borrow?: boolean },
+  options?: { borrow?: boolean; lockScope?: string },
 ): Promise<boolean> {
   if (!navigator.locks) throw new Error('This browser does not support the learning lock.');
   if (lease?.contextId === contextId) {
@@ -27,9 +27,12 @@ export async function acquireLearningLock(
   }
   if (lease || pending) throw new Error('Another arrangement is already open in this tab.');
   const acquisition = { contextId, owner, promise: Promise.resolve(), active: true };
+  const lockName = options?.lockScope
+    ? realmName('ppdk.learning-device.' + options.lockScope)
+    : realmName('ppdk.learning-device');
   acquisition.promise = new Promise<void>((resolve, reject) => {
     void navigator.locks
-      .request(realmName('ppdk.learning-device'), { ifAvailable: true }, async (lock) => {
+      .request(lockName, { ifAvailable: true }, async (lock) => {
         if (!lock) {
           reject(new Error('Learning is open in another tab. Return to that tab, then retry.'));
           return;

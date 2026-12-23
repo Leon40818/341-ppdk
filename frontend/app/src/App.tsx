@@ -1,20 +1,16 @@
 import { PageFrame } from './components/PageFrame';
 import { RouteErrorBoundary } from './components/RouteErrorBoundary';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import type { Session } from './api/types';
+import { lazy, Suspense, useEffect } from 'react';
 import { useSession } from './session/useSession';
 import { Button } from './components/Button';
 import { Notice } from './components/ui';
 import { navigate, useLocation } from './routes/navigation';
 import { Login } from './features/teacher/Login';
 import { syncQueue } from './storage/sync';
-import { ownedQueue, readLocal, type LocalContext, type QueueEntry } from './storage/database';
+import { pendingRowsForSession } from './storage/queue-commands';
 import { releaseLearningLock } from './storage/learning-lock';
-import { adultContextKey, readAdultContext } from './storage/session-handover';
 import { isMock } from './config/runtime';
-const AdultHelp = lazy(() =>
-  import('./features/adult/AdultHelp').then((module) => ({ default: module.AdultHelp })),
-);
+
 const Register = lazy(() =>
   import('./features/teacher/Register').then((module) => ({ default: module.Register })),
 );
@@ -25,89 +21,20 @@ const DevPage =
     ? lazy(() => import('./features/dev/DevPage').then((module) => ({ default: module.DevPage })))
     : undefined;
 
-async function pendingRowsForSession(session: Session): Promise<QueueEntry[]> {
-  if (session.mode === 'ANONYMOUS') return [];
-  if (session.mode === 'TEACHER') {
-    return (await ownedQueue(session.teacherId)).filter((row) => row.state === 'pending');
-  }
-  const local = await readLocal<LocalContext>('context:' + session.contextId);
-  if (!local) return [];
-  return (await ownedQueue(local.info.ownerTeacherId)).filter(
-    (row) => row.envelope.contextId === session.contextId && row.state === 'pending',
-  );
-}
-
 export function App({ initializing = false }: { initializing?: boolean }) {
   const path = useLocation();
   const { session, error, applySession, refresh } = useSession();
-  const [adult, setAdult] = useState<{
-    loading: boolean;
-    revalidating?: boolean;
-    data?: LocalContext;
-    error?: Error;
-  }>({ loading: true });
-  const adultGeneration = useRef(0);
-  const clearAdult = useCallback(() => {
-    adultGeneration.current += 1;
-    setAdult({ loading: false, revalidating: false, data: undefined, error: undefined });
-  }, []);
-  const reloadAdult = useCallback((showLoading = false) => {
-    const requestId = ++adultGeneration.current;
-    if (showLoading) {
-      setAdult((previous) => ({
-        ...previous,
-        loading: true,
-        revalidating: false,
-        error: undefined,
-      }));
-    } else {
-      setAdult((previous) => (previous.data ? { ...previous, revalidating: true } : previous));
-    }
-    void readAdultContext()
-      .then((data) => {
-        if (requestId !== adultGeneration.current) return;
-        setAdult((previous) => {
-          if (
-            !previous.loading &&
-            !previous.revalidating &&
-            !previous.error &&
-            previous.data?.info.contextId === data?.info.contextId &&
-            previous.data?.info.status === data?.info.status &&
-            previous.data?.info.bundleDigest === data?.info.bundleDigest &&
-            previous.data?.closeUnknown === data?.closeUnknown
-          )
-            return previous;
-          return { loading: false, revalidating: false, data };
-        });
-      })
-      .catch((reason) => {
-        if (requestId !== adultGeneration.current) return;
-        setAdult({
-          loading: false,
-          revalidating: false,
-          error: reason instanceof Error ? reason : new Error('Saved session check unavailable.'),
-        });
-      });
-  }, []);
-  useEffect(() => {
-    reloadAdult(true);
-  }, [reloadAdult]);
-  useEffect(() => {
-    const change = (event: Event) => {
-      const keys = (event as CustomEvent<string[]>).detail;
-      if (keys?.includes(adultContextKey)) reloadAdult(false);
-    };
-    addEventListener('ppdk-storage', change);
-    return () => removeEventListener('ppdk-storage', change);
-  }, [reloadAdult]);
+
   useEffect(() => {
     if (!initializing) void refresh();
   }, [initializing]);
+
   useEffect(() => {
-    if (session && session.mode !== 'LEARNER' && !adult.data) {
+    if (session && session.mode !== 'KIOSK') {
       releaseLearningLock('learning');
     }
-  }, [session, adult.data]);
+  }, [session]);
+
   useEffect(() => {
     if (!session || session.mode === 'ANONYMOUS') return;
     let cancelled = false;
@@ -177,17 +104,22 @@ export function App({ initializing = false }: { initializing?: boolean }) {
       document.removeEventListener('visibilitychange', onWake);
     };
   }, [session]);
+
   useEffect(() => {
     const pathname = path.split('?')[0];
     let section = 'PPDK Learning';
-    if (adult.data || pathname === '/learn/teacher') section = 'Teacher help';
+    if (pathname === '/pair') section = 'Pair student tablet';
     else if (pathname === '/register') section = 'Create teacher account';
-    else if (pathname === '/login' || session?.mode === 'ANONYMOUS') section = 'Teacher sign in';
+    else if (pathname === '/login' || (session?.mode === 'ANONYMOUS' && pathname !== '/pair'))
+      section = 'Teacher sign in';
     else if (pathname.startsWith('/learn/result/')) section = 'Activity result';
     else if (pathname.startsWith('/learn/attempt/')) section = 'Learning activity';
-    else if (pathname.startsWith('/learn')) section = 'Your activities';
+    else if (pathname.startsWith('/learn'))
+      section =
+        session?.mode === 'KIOSK' && !session.contextId ? 'Tablet ready' : 'Your activities';
+    else if (pathname.startsWith('/teacher/classroom/observe/')) section = 'Live observation';
+    else if (pathname.startsWith('/teacher/classroom')) section = 'Classroom';
     else if (pathname.includes('/preview')) section = 'Activity preview';
-    else if (pathname.endsWith('/handoff')) section = 'Prepare learning';
     else if (pathname.endsWith('/plan')) section = 'Student activities';
     else if (pathname.endsWith('/progress')) section = 'Progress';
     else if (pathname.startsWith('/teacher/attempts/')) section = 'Practice detail';
@@ -197,24 +129,36 @@ export function App({ initializing = false }: { initializing?: boolean }) {
     else if (pathname === '/teacher/students') section = 'Students';
     const suffix = isMock ? 'PPDK Learning · Mock prototype' : 'PPDK Learning';
     document.title = section === 'PPDK Learning' ? suffix : `${section} · ${suffix}`;
-  }, [path, session?.mode, adult.data]);
+  }, [path, session]);
+
   useEffect(() => {
-    if (!session || adult.loading || adult.revalidating || adult.error) return;
+    if (!session) return;
     const pathname = path.split('?')[0];
-    if (adult.data) {
-      if (pathname !== '/learn/teacher') navigate('/learn/teacher', true);
+    if (
+      session.mode === 'ANONYMOUS' &&
+      pathname !== '/login' &&
+      pathname !== '/register' &&
+      pathname !== '/pair'
+    ) {
+      navigate('/login', true);
       return;
     }
-    if (session.mode === 'ANONYMOUS' && pathname !== '/login' && pathname !== '/register')
-      navigate('/login', true);
     const reauth = new URLSearchParams(path.split('?')[1]).get('reauth') === '1';
     if (
       session.mode === 'TEACHER' &&
-      (pathname === '/' || pathname === '/register' || (pathname === '/login' && !reauth))
-    )
+      (pathname === '/' ||
+        pathname === '/register' ||
+        pathname.startsWith('/learn') ||
+        (pathname === '/login' && !reauth))
+    ) {
       navigate('/teacher/students', true);
-    if (session.mode === 'LEARNER' && !pathname.startsWith('/learn')) navigate('/learn', true);
-  }, [session, path, adult.loading, adult.revalidating, adult.error, adult.data]);
+      return;
+    }
+    if (session.mode === 'KIOSK' && pathname !== '/pair' && !pathname.startsWith('/learn')) {
+      navigate('/learn', true);
+    }
+  }, [session, path]);
+
   if (error)
     return (
       <PageFrame className="teacher-main">
@@ -229,44 +173,10 @@ export function App({ initializing = false }: { initializing?: boolean }) {
         </Notice>
       </PageFrame>
     );
-  if (adult.error)
-    return (
-      <PageFrame className="teacher-main">
-        <h1>Saved session check unavailable</h1>
-        <Notice
-          title="Saved session check unavailable"
-          tone="warning"
-          live="alert"
-          action={<Button onClick={() => reloadAdult(true)}>Retry saved session</Button>}
-        >
-          {adult.error.message}
-        </Notice>
-      </PageFrame>
-    );
-  if (session && adult.data)
-    return (
-      <Suspense
-        fallback={
-          <PageFrame className="teacher-main">
-            <p role="status">Opening teacher help…</p>
-          </PageFrame>
-        }
-      >
-        <AdultHelp
-          local={adult.data}
-          session={session}
-          onSession={applySession}
-          onClearAdult={clearAdult}
-        />
-      </Suspense>
-    );
-  if (adult.loading)
-    return (
-      <PageFrame className="teacher-main">
-        <p role="status">Checking this device’s session…</p>
-      </PageFrame>
-    );
-  if (!session && path.split('?')[0] === '/register')
+
+  const pathname = path.split('?')[0];
+
+  if (!session && pathname === '/register')
     return (
       <Suspense
         fallback={
@@ -278,15 +188,20 @@ export function App({ initializing = false }: { initializing?: boolean }) {
         <Register initializing onSession={applySession} />
       </Suspense>
     );
-  if (!session && ['/', '/login'].includes(path.split('?')[0]))
+  if (!session && ['/', '/login'].includes(pathname))
     return <Login initializing onSession={applySession} />;
   if (!session)
     return (
-      <PageFrame className="teacher-main">
+      <PageFrame
+        className={
+          pathname === '/pair' || pathname.startsWith('/learn') ? 'learner-main' : 'teacher-main'
+        }
+      >
         <p role="status">Opening PPDK Learning…</p>
       </PageFrame>
     );
-  if (path.split('?')[0] === '/register' && session.mode === 'ANONYMOUS')
+
+  if (pathname === '/register' && session.mode === 'ANONYMOUS')
     return (
       <Suspense
         fallback={
@@ -298,11 +213,27 @@ export function App({ initializing = false }: { initializing?: boolean }) {
         <Register onSession={applySession} />
       </Suspense>
     );
-  if (path.split('?')[0] === '/login' || session.mode === 'ANONYMOUS')
+
+  if (pathname === '/pair') {
+    return (
+      <RouteErrorBoundary resetKey={pathname}>
+        <Suspense
+          fallback={
+            <PageFrame className="learner-main">
+              <p role="status">Opening tablet pairing…</p>
+            </PageFrame>
+          }
+        >
+          <LearnerArea session={session} path={path} onSession={applySession} />
+        </Suspense>
+      </RouteErrorBoundary>
+    );
+  }
+
+  if (pathname === '/login' || session.mode === 'ANONYMOUS')
     return <Login onSession={applySession} />;
-  let content = (
-    <LearnerArea session={session as Extract<Session, { mode: 'LEARNER' }>} path={path} />
-  );
+
+  let content = <LearnerArea session={session} path={path} onSession={applySession} />;
   if (session.mode === 'TEACHER')
     content = (
       <TeacherArea
@@ -317,10 +248,10 @@ export function App({ initializing = false }: { initializing?: boolean }) {
     );
   if (DevPage && path.startsWith('/dev') && session.mode === 'TEACHER') content = <DevPage />;
   return (
-    <RouteErrorBoundary resetKey={path.split('?')[0]}>
+    <RouteErrorBoundary resetKey={pathname}>
       <Suspense
         fallback={
-          <PageFrame className="teacher-main">
+          <PageFrame className={session.mode === 'KIOSK' ? 'learner-main' : 'teacher-main'}>
             <p role="status">Opening this view…</p>
           </PageFrame>
         }

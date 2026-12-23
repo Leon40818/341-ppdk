@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { api, ApiError } from '../api/client';
 import { ApiResponseError } from '../api/errors';
 import type { Session } from '../api/types';
@@ -16,9 +16,9 @@ export function useSession() {
   const [error, setError] = useState('');
   const generation = useRef(0);
   const writes = useRef(Promise.resolve());
-  async function applySession(current: Session) {
+  const applySession = useCallback(async (current: Session) => {
     const currentGeneration = ++generation.current;
-    if (current.mode === 'LEARNER') {
+    if (current.mode === 'KIOSK') {
       writes.current = writes.current
         .catch(() => undefined)
         .then(() => saveLocal('offline-session', current));
@@ -33,8 +33,8 @@ export function useSession() {
       .catch((err) => {
         console.warn('Could not clear cached offline session:', err);
       });
-  }
-  async function refresh() {
+  }, []);
+  const refresh = useCallback(async () => {
     const currentGeneration = generation.current;
     setError('');
     try {
@@ -47,7 +47,7 @@ export function useSession() {
         try {
           const offline = await readLocal<Session>('offline-session');
           if (currentGeneration !== generation.current) return;
-          if (offline?.mode === 'LEARNER' && Date.parse(offline.expiresAt) > Date.now()) {
+          if (offline?.mode === 'KIOSK' && Date.parse(offline.expiresAt) > Date.now()) {
             setSession(offline);
             return offline;
           }
@@ -62,6 +62,6 @@ export function useSession() {
       }
       setError(e instanceof Error ? e.message : 'Unable to check the session.');
     }
-  }
+  }, [applySession]);
   return { session, error, applySession, refresh };
 }

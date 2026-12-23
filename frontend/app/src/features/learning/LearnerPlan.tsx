@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PageFrame } from '../../components/PageFrame';
 import { Button } from '../../components/Button';
 import { Icon, Notice } from '../../components/ui';
+import type { DTO } from '../../api/types';
 import {
   allLocal,
   deviceId,
@@ -10,7 +11,6 @@ import {
   type LocalContext,
 } from '../../storage/database';
 import { acquireLearningLock } from '../../storage/learning-lock';
-import { beginAdultHelp } from '../../storage/session-handover';
 import { useQuery } from '../../api/useQuery';
 import { navigate } from '../../routes/navigation';
 import { createDraft, type Draft } from './draft';
@@ -21,8 +21,19 @@ import { Avatar } from '../shared/Identity';
 import { learnerCopy, resolveBundleLocale } from './learner-copy';
 import { orderedPlan } from './plan';
 import { SoundToggle, useSound } from './useSound';
+import type { TelemetrySnapshotInput } from './useKioskTelemetry';
 
-export function LearnerPlan({ local }: { local: LocalContext }) {
+export function LearnerPlan({
+  local,
+  topChrome,
+  onAskTeacher,
+  onTelemetry,
+}: {
+  local: LocalContext;
+  topChrome?: ReactNode;
+  onAskTeacher?: (reason: DTO['CreateHelpRequest']['reason']) => Promise<void>;
+  onTelemetry?: (snapshot: TelemetrySnapshotInput) => void;
+}) {
   const drafts = useQuery('plan:' + local.info.contextId, async () =>
     (await allLocal<Draft>('draft:')).filter(
       (draft) => draft.envelope.contextId === local.info.contextId,
@@ -45,6 +56,47 @@ export function LearnerPlan({ local }: { local: LocalContext }) {
   useEffect(() => {
     document.querySelector<HTMLElement>('.learning-plan-title')?.focus();
   }, []);
+  useEffect(() => {
+    if (!onTelemetry || drafts.loading || drafts.error) return;
+    const planActivityStates: Record<
+      string,
+      'LATER' | 'UP_NEXT' | 'IN_PROGRESS' | 'FINISHED' | 'ENDED_EARLY'
+    > = {};
+    for (const activity of local.bundle.activities) {
+      const terminalDraft = drafts.data?.find(
+        (draft) => draft.terminal && draft.envelope.activityId === activity.id,
+      );
+      let status: 'LATER' | 'UP_NEXT' | 'IN_PROGRESS' | 'FINISHED' | 'ENDED_EARLY' = 'LATER';
+      if (plan.next?.id === activity.id) status = 'UP_NEXT';
+      if (plan.active?.envelope.activityId === activity.id) status = 'IN_PROGRESS';
+      if (terminalDraft)
+        status = terminalDraft.envelope.endReason === 'STOPPED' ? 'ENDED_EARLY' : 'FINISHED';
+      planActivityStates[activity.id] = status;
+    }
+    onTelemetry({
+      screen: 'PLAN',
+      contextId: local.info.contextId,
+      activityId: recommended?.id ?? null,
+      activityVersion: recommended?.version ?? null,
+      attemptId: plan.active?.envelope.attemptId ?? null,
+      itemIndex: plan.active ? plan.active.index : null,
+      itemCount: recommended?.itemCount ?? null,
+      displaySeed: null,
+      stage: null,
+      planActivityStates,
+      resultSummary: null,
+    });
+  }, [
+    drafts.loading,
+    drafts.error,
+    drafts.data,
+    local.bundle.activities,
+    local.info.contextId,
+    onTelemetry,
+    plan.active,
+    plan.next,
+    recommended,
+  ]);
   async function teacher() {
     if (writing.current || drafts.loading || drafts.error) return;
     writing.current = true;
@@ -52,20 +104,11 @@ export function LearnerPlan({ local }: { local: LocalContext }) {
     setError('');
     try {
       if (plan.active) await saveDraft({ ...plan.active, paused: true }, local);
-      await beginAdultHelp(local, {
-        originReason: recommended ? 'plan' : 'all_ended',
-        returnPath: '/learn',
-        ...(plan.active && recommended
-          ? {
-              activityId: recommended.id,
-              activityTitle: recommended.title,
-              itemIndex: plan.active.index + 1,
-              itemCount: recommended.itemCount,
-            }
-          : {}),
-      });
+      if (onAskTeacher) {
+        await onAskTeacher(recommended ? 'plan' : 'all_ended');
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Ask teacher could not open. Try again.');
+      setError(e instanceof Error ? e.message : 'Ask teacher could not send. Try again.');
     } finally {
       writing.current = false;
       setBusy(false);
@@ -83,8 +126,9 @@ export function LearnerPlan({ local }: { local: LocalContext }) {
     setError('');
     try {
       await probeStorage();
-      await acquireLearningLock(local.info.contextId);
-      candidate.current ??= createDraft(local.bundle, recommended, await deviceId());
+      await acquireLearningLock(local.info.contextId, 'learning', { lockScope: local.deviceId });
+      const resolvedDeviceId = local.deviceId ?? (await deviceId());
+      candidate.current ??= createDraft(local.bundle, recommended, resolvedDeviceId);
       await saveDraft(candidate.current, local);
       markFreshAttempt(candidate.current.envelope.attemptId);
       navigate('/learn/attempt/' + candidate.current.envelope.attemptId);
@@ -97,6 +141,7 @@ export function LearnerPlan({ local }: { local: LocalContext }) {
   }
   return (
     <PageFrame className="learner-main" lang={copy.lang}>
+      {topChrome}
       <div className="learner-top learner-plan-header">
         <div className="learner-plan-identity">
           <Avatar avatarKey={local.bundle.student.avatarKey} large />

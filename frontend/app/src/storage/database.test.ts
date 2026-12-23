@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fixtures from '../mocks/fixtures.json';
-import cases from '../mocks/cases.json';
 import type { Bundle, DTO } from '../api/types';
 import { createDraft, freezeDraft } from '../features/learning/draft';
 import type { LocalContext, QueueEntry } from './database';
@@ -159,9 +158,8 @@ function installFakeIndexedDb(backing: Map<string, { key: string; value: unknown
 const local: LocalContext = {
   info: fixtures.readContext as DTO['ContextInfo'],
   bundle: fixtures.readBundle as Bundle,
+  deviceId: '00000000-0000-4000-8000-000000000001',
   ready: true,
-  input: cases.find((entry) => entry.operationId === 'prepareContext')!
-    .request as DTO['PrepareContextRequest'],
 };
 const activity = local.bundle.activities[0];
 

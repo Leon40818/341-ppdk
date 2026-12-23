@@ -61,7 +61,7 @@ export async function prepareAppShell() {
   }
   await Promise.all([
     import('../features/learning/LearnerArea'),
-    import('../features/adult/AdultHelp'),
+    import('../features/classroom/ClassroomArea'),
     import('../api/parse'),
   ]);
   const urls = new Set(performance.getEntriesByType('resource').map((entry) => entry.name));

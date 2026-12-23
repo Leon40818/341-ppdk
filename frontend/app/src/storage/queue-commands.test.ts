@@ -5,6 +5,8 @@ import type { DTO } from '../api/types';
 import type { QueueEntry } from './database';
 
 const stubs = vi.hoisted(() => ({
+  allLocal: vi.fn(),
+  isUnconfirmedQueueEntry: vi.fn((entry: QueueEntry) => entry.state !== 'synced'),
   ownedQueue: vi.fn(),
   readLocal: vi.fn(),
   saveLocal: vi.fn(),
@@ -31,7 +33,7 @@ vi.mock('../api/client', () => ({
   },
 }));
 import { ApiError } from '../api/client';
-import { retryOwnedQueue, syncQueue } from './queue-commands';
+import { pendingRowsForSession, retryOwnedQueue, syncQueue } from './queue-commands';
 
 let row: QueueEntry;
 beforeEach(() => {
@@ -146,4 +148,69 @@ it('keeps rows pending instead of needs_auth when a session transition interrupt
   });
   expect(row.state).toBe('pending');
   expect(row.retries).toBe(0);
+});
+
+it('BR-41: KIOSK pendingRowsForSession and syncQueue drain queued attempts across force-released/rotated contexts matching ownerTeacherId + deviceId', async () => {
+  const tabletDeviceId = row.envelope.deviceId;
+  const releasedRow: QueueEntry = {
+    ...structuredClone(row),
+    envelope: {
+      ...structuredClone(row.envelope),
+      attemptId: '00000000-0000-4000-8000-000000000071',
+      contextId: '00000000-0000-4000-8000-000000000061',
+      deviceId: tabletDeviceId,
+    },
+  };
+  const activeRow: QueueEntry = {
+    ...structuredClone(row),
+    envelope: {
+      ...structuredClone(row.envelope),
+      attemptId: '00000000-0000-4000-8000-000000000072',
+      contextId: '00000000-0000-4000-8000-000000000062',
+      deviceId: tabletDeviceId,
+    },
+  };
+  const otherDeviceRow: QueueEntry = {
+    ...structuredClone(row),
+    envelope: {
+      ...structuredClone(row.envelope),
+      attemptId: '00000000-0000-4000-8000-000000000073',
+      contextId: '00000000-0000-4000-8000-000000000063',
+      deviceId: '00000000-0000-4000-8000-000000000099',
+    },
+  };
+
+  stubs.ownedQueue.mockImplementation(async () => [releasedRow, activeRow, otherDeviceRow]);
+  const kioskSession = {
+    mode: 'KIOSK' as const,
+    ownerTeacherId: row.ownerTeacherId,
+    classroomDeviceId: '00000000-0000-4000-8000-000000000055',
+    deviceId: tabletDeviceId,
+    deviceLabel: 'Tablet 1',
+    contextId: null, // Standby after force-release!
+    expiresAt: '2030-01-01T00:00:00Z',
+  };
+  stubs.session.mockResolvedValue(kioskSession);
+
+  const pending = await pendingRowsForSession(kioskSession);
+  expect(pending.map((r) => r.envelope.attemptId)).toEqual([
+    releasedRow.envelope.attemptId,
+    activeRow.envelope.attemptId,
+  ]);
+
+  const savedByKey = new Map<string, QueueEntry>();
+  stubs.saveLocal.mockImplementation(async (key: string, value: QueueEntry) => {
+    savedByKey.set(key, value);
+  });
+  stubs.putAttempt.mockImplementation(async (env: DTO['AttemptEnvelope']) => ({
+    ...fixtures.putAttempt,
+    attemptId: env.attemptId,
+    contextId: env.contextId,
+    studentId: row.studentId,
+  }));
+
+  await syncQueue(kioskSession);
+  expect(stubs.putAttempt).toHaveBeenCalledTimes(2);
+  expect(savedByKey.get('queue:' + releasedRow.envelope.attemptId)?.state).toBe('synced');
+  expect(savedByKey.get('queue:' + activeRow.envelope.attemptId)?.state).toBe('synced');
 });

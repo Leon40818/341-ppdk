@@ -3,9 +3,9 @@ import { PageFrame } from './PageFrame';
 import { Button } from './Button';
 import { TeacherShell } from './TeacherShell';
 import { ActivityRow } from '../features/shared/ActivityPresentation';
-import { Checklist, Stepper } from '../features/teacher/HandoffPresentation';
 import { Popover } from './primitives/overlays';
 import { Identity } from '../features/shared/Identity';
+import { Notice } from './primitives/Notice';
 import { Panel } from './primitives/Panel';
 import { SettingsSummary } from '../features/shared/SettingsSummary';
 import { activities, settings, noAction } from '../../.storybook/fixtures';
@@ -13,19 +13,18 @@ import { activities, settings, noAction } from '../../.storybook/fixtures';
 const meta = { title: 'PPDK/Components', parameters: { layout: 'fullscreen' } } satisfies Meta;
 export default meta;
 type Story = StoryObj<typeof meta>;
-function HandoverHost() {
+
+function ClassroomDispatchHost() {
   return (
-    <TeacherShell onLogout={noAction}>
+    <TeacherShell active="Classroom" classroomHelpCount={1} onLogout={noAction}>
       <div className="breadcrumb">
         <a href="#students">Students</a>
         <span>Demo learner 01</span>
-        <span>Prepare learning</span>
+        <span>Classroom tablets</span>
       </div>
-      <Identity title="Prepare learning" alias="Demo learner 01" avatarKey="AVATAR_1">
-        <Stepper step={2} />
-      </Identity>
+      <Identity title="Classroom tablets" alias="Demo learner 01" avatarKey="AVATAR_1" />
       <div className="two-column">
-        <Panel title="Frozen activities">
+        <Panel title="Planned activities">
           {activities.slice(0, 2).map((activity, index) => (
             <ActivityRow key={activity.id} activity={activity} index={index}>
               <Popover label="Preview">
@@ -35,7 +34,7 @@ function HandoverHost() {
             </ActivityRow>
           ))}
         </Panel>
-        <Panel title="This learning session">
+        <Panel title="Learning supports">
           <SettingsSummary settings={settings} />
           <div className="actions">
             <Popover label="Review settings">
@@ -45,32 +44,26 @@ function HandoverHost() {
         </Panel>
       </div>
       <div className="section-gap">
-        <Panel title="Device checks">
-          <Checklist
-            checks={['Resources', 'Storage', 'Learning lock', 'Media'].map((label) => ({
-              label,
-              state: 'ready',
-              detail: `${label} ready`,
-            }))}
-          />
+        <Panel title="Paired student tablet">
+          <Notice title="Tablet 1 · Online and ready" tone="success">
+            Activities download automatically on the paired student tablet when dispatched.
+          </Notice>
         </Panel>
       </div>
       <div className="actions between">
         <Button variant="secondary">Back</Button>
-        <Button>Start learning</Button>
+        <Button>Assign to tablet</Button>
       </div>
     </TeacherShell>
   );
 }
 
-export const Cmp01TeacherShell: Story = { render: () => <HandoverHost /> };
+export const Cmp01TeacherShell: Story = { render: () => <ClassroomDispatchHost /> };
 
 export const Cmp02IdentityHeader: Story = {
   render: () => (
     <PageFrame className="teacher-main">
-      <Identity title="Prepare learning" alias="Demo learner 01" avatarKey="AVATAR_1">
-        <Stepper step={2} />
-      </Identity>
+      <Identity title="Classroom dispatch" alias="Demo learner 01" avatarKey="AVATAR_1" />
       <Identity title="Progress" alias={'A virtual learner alias of forty letters!'} />
     </PageFrame>
   ),

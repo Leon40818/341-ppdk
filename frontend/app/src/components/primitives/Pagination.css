@@ -81,8 +81,10 @@
 }
 .pagination-jump {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
+  max-width: 100%;
 }
 .pagination-jump-label {
   margin: 0;

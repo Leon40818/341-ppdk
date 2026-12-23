@@ -1,20 +1,8 @@
-import { api } from '../api/client';
 import { stopAudio } from '../media/audio';
-import { navigate } from '../routes/navigation';
 import { freezeDraft, type Draft } from '../features/learning/draft';
 import { isTerminal, replayItem } from '../features/learning/evidence';
-import {
-  allLocal,
-  readLocal,
-  saveDraft,
-  saveLocal,
-  writeLocal,
-  type LocalContext,
-} from './database';
+import { allLocal, readLocal, saveDraft, saveLocal, type LocalContext } from './database';
 import { acquireLearningLock, releaseLearningLock } from './learning-lock';
-
-export const adultContextKey = 'adult-context-id';
-export const adultPauseMetaKey = 'adult-pause-meta';
 
 const resumedAttemptIds = new Set<string>();
 export function markResumedAttempt(attemptId: string) {
@@ -25,18 +13,6 @@ export function consumeResumedAttempt(attemptId: string): boolean {
   resumedAttemptIds.delete(attemptId);
   return had;
 }
-
-export type AdultOriginReason = 'attempt_pause' | 'plan' | 'all_ended' | 'result' | 'recovery';
-
-export type AdultPauseMeta = {
-  contextId: string;
-  originReason: AdultOriginReason;
-  returnPath: string;
-  activityId?: string;
-  activityTitle?: string;
-  itemIndex?: number;
-  itemCount?: number;
-};
 
 export function sanitizeLearnerReturnPath(returnPath?: string): string {
   if (returnPath && /^\/learn(?:\/(?:attempt|result)\/[A-Za-z0-9_-]+)?$/.test(returnPath))
@@ -52,51 +28,23 @@ async function contextDrafts(local: LocalContext) {
   );
 }
 
-/** Caller pauses its live timer first; navigation follows every successful local write. */
-export async function beginAdultHelp(
-  local: LocalContext,
-  meta?: Omit<AdultPauseMeta, 'contextId'>,
-) {
-  stopAudio();
-  for (const draft of await contextDrafts(local)) {
-    if (!draft.terminal && !draft.paused) await saveDraft({ ...draft, paused: true }, local);
-  }
-  const pauseMeta: AdultPauseMeta = {
-    contextId: local.info.contextId,
-    originReason: meta?.originReason ?? 'plan',
-    returnPath: sanitizeLearnerReturnPath(meta?.returnPath),
-    ...(meta?.activityId ? { activityId: meta.activityId } : {}),
-    ...(meta?.activityTitle ? { activityTitle: meta.activityTitle } : {}),
-    ...(meta?.itemIndex !== undefined ? { itemIndex: meta.itemIndex } : {}),
-    ...(meta?.itemCount !== undefined ? { itemCount: meta.itemCount } : {}),
-  };
-  await saveLocal(adultPauseMetaKey, pauseMeta);
-  await saveLocal(adultContextKey, local.info.contextId);
-  navigate('/learn/teacher');
-}
-
-export async function readAdultPauseMeta(contextId: string): Promise<AdultPauseMeta | undefined> {
-  const meta = await readLocal<AdultPauseMeta | null>(adultPauseMetaKey);
-  if (!meta || meta.contextId !== contextId) return undefined;
-  return { ...meta, returnPath: sanitizeLearnerReturnPath(meta.returnPath) };
-}
-
-export async function clearAdultHelpState() {
-  await writeLocal([
-    { key: adultContextKey, value: null },
-    { key: adultPauseMetaKey, value: null },
-  ]);
-}
-
-/** The same settlement rule serves adult ending and this-device maintenance. */
+/**
+ * Seals non-terminal drafts for a context into terminal queue entries (FINISHED if all items
+ * are already terminal, otherwise STOPPED) so no completed student responses are ever lost
+ * across graceful release, force-release (BR-41), or student rotation.
+ */
 export async function settleContextDrafts(
   local: LocalContext,
   current: () => boolean = () => true,
   lockOwner?: symbol,
 ) {
   assertCurrent(current);
+  stopAudio();
   const owner = lockOwner ?? Symbol('settle-drafts');
-  const acquired = await acquireLearningLock(local.info.contextId, owner, { borrow: true });
+  const acquired = await acquireLearningLock(local.info.contextId, owner, {
+    borrow: true,
+    lockScope: local.deviceId,
+  });
   try {
     for (const draft of await contextDrafts(local)) {
       assertCurrent(current);
@@ -124,18 +72,10 @@ export async function settleContextDrafts(
   }
 }
 
-export async function readAdultContext() {
-  const id = await readLocal<string | null>(adultContextKey);
-  if (!id) return undefined;
-  const local = await readLocal<LocalContext>('context:' + id);
-  if (!local || local.info.contextId !== id) {
-    throw new Error(
-      'The saved session cannot be read here. Keep this browser data and ask the original teacher.',
-    );
-  }
-  return local;
-}
-
+/**
+ * Reconciles a closed LearningContext in IndexedDB WITHOUT clearing 'offline-session'.
+ * Kiosk tablets stay paired across student rotations; 'offline-session' is cleared only on unpair.
+ */
 export async function reconcileClosedContext(
   local: LocalContext,
   info: LocalContext['info'],
@@ -145,48 +85,60 @@ export async function reconcileClosedContext(
   if (info.status !== 'CLOSED') {
     throw new Error('Closure is unconfirmed. Check this same session online.');
   }
-  const closed = { ...local, info, ready: false, closeUnknown: false };
+  const closed: LocalContext = { ...local, info, ready: false, closeUnknown: false };
   assertCurrent(current);
-  const currentAdult = await readLocal<string | null>(adultContextKey);
-  const entries: { key: string; value: unknown }[] = [
-    { key: 'context:' + info.contextId, value: closed },
-    { key: 'offline-session', value: null },
-  ];
-  if (currentAdult === info.contextId) {
-    entries.push({ key: adultContextKey, value: null });
-    entries.push({ key: adultPauseMetaKey, value: null });
-  }
-  await writeLocal(entries);
-  releaseLearningLock();
+  await saveLocal('context:' + info.contextId, closed);
+  releaseLearningLock('learning');
   return closed;
 }
 
-export async function closeLearningContext(
-  local: LocalContext,
-  current: () => boolean = () => true,
-): Promise<LocalContext> {
-  stopAudio();
-  const lockOwner = Symbol('close-learning-context');
-  const acquired = await acquireLearningLock(local.info.contextId, lockOwner, { borrow: true });
-  try {
-    await settleContextDrafts(local, current, lockOwner);
-    assertCurrent(current);
-    const principal = await api.session();
-    assertCurrent(current);
-    if (principal.mode !== 'TEACHER' || principal.teacherId !== local.info.ownerTeacherId)
-      throw new Error('The original teacher must verify this session online before ending it.');
-    const info = await api.context(local.info.contextId);
-    assertCurrent(current);
-    assertContextIdentity(local, info);
-    if (info.status === 'CLOSED') return await reconcileClosedContext(local, info, current);
-    await saveLocal('context:' + info.contextId, { ...local, info, closeUnknown: true });
-    assertCurrent(current);
-    const closed = await api.close(info.contextId);
-    assertCurrent(current);
-    return await reconcileClosedContext(local, closed, current);
-  } finally {
-    if (acquired) releaseLearningLock(lockOwner);
+/**
+ * Settles any unfinished local drafts belonging to superseded contexts when a Kiosk tablet
+ * detects remote force-release (activeContextId === null) or rotation to a new context (BR-41).
+ */
+export async function settleSupersededKioskContexts(
+  ownerTeacherId: string,
+  activeContextId: string | null,
+): Promise<string[]> {
+  const drafts = await allLocal<Draft>('draft:');
+  const supersededIds = new Set<string>();
+  for (const draft of drafts) {
+    if (
+      !draft.terminal &&
+      draft.ownerTeacherId === ownerTeacherId &&
+      draft.envelope.contextId !== activeContextId
+    ) {
+      supersededIds.add(draft.envelope.contextId);
+    }
   }
+  const locals = await allLocal<LocalContext>('context:');
+  for (const local of locals) {
+    if (
+      local.ready &&
+      local.info.ownerTeacherId === ownerTeacherId &&
+      local.info.contextId !== activeContextId
+    ) {
+      supersededIds.add(local.info.contextId);
+    }
+  }
+  if (supersededIds.size === 0) return [];
+  releaseLearningLock('learning');
+  const settled: string[] = [];
+  for (const contextId of supersededIds) {
+    const local = await readLocal<LocalContext>('context:' + contextId);
+    if (!local) continue;
+    await settleContextDrafts(local);
+    if (local.ready || local.info.status !== 'CLOSED') {
+      await saveLocal('context:' + contextId, {
+        ...local,
+        info: { ...local.info, status: 'CLOSED' },
+        ready: false,
+        closeUnknown: false,
+      });
+    }
+    settled.push(contextId);
+  }
+  return settled;
 }
 
 function assertCurrent(current: () => boolean) {

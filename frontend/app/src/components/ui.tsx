@@ -8,5 +8,3 @@ export { FieldValidationCallout } from './primitives/FieldValidationCallout';
 export { Avatar, Identity } from '../features/shared/Identity';
 export { ActivityThumbnail, ActivityRow } from '../features/shared/ActivityPresentation';
 export { SettingsSummary } from '../features/shared/SettingsSummary';
-export { Stepper, Checklist } from '../features/teacher/HandoffPresentation';
-export type { Check } from '../features/teacher/HandoffPresentation';

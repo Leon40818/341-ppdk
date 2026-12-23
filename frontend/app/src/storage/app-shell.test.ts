@@ -22,7 +22,7 @@ const stored = new Map<string, Response>();
 beforeEach(() => {
   stored.clear();
   vi.clearAllMocks();
-  vi.stubGlobal('location', new URL('https://localhost:43429/teacher/students/1/handoff'));
+  vi.stubGlobal('location', new URL('https://localhost:43429/teacher/classroom'));
   vi.stubGlobal('caches', {
     open: vi.fn(async () => ({
       put: vi.fn(async (key: string, value: Response) => {
@@ -40,7 +40,7 @@ it('precaches all lazy chunks listed in precache-manifest.json without overwriti
     assets: [
       '/assets/index-1.js',
       '/assets/LearnerArea-2.js',
-      '/assets/AdultHelp-3.js',
+      '/assets/ClassroomArea-3.js',
       '/assets/parse-4.js',
       '/assets/index-5.css',
       '/assets/cup-abc.png',
@@ -71,7 +71,7 @@ it('precaches all lazy chunks listed in precache-manifest.json without overwriti
   expect(stubs.prepareUiAssets).toHaveBeenCalledTimes(1);
   expect(stored.has('/index.html')).toBe(true);
   expect(stored.has('https://localhost:43429/assets/LearnerArea-2.js')).toBe(true);
-  expect(stored.has('https://localhost:43429/assets/AdultHelp-3.js')).toBe(true);
+  expect(stored.has('https://localhost:43429/assets/ClassroomArea-3.js')).toBe(true);
   expect(stored.has('https://localhost:43429/assets/parse-4.js')).toBe(true);
   expect(stored.has('https://localhost:43429/assets/index-5.css')).toBe(true);
   expect(stored.has('https://localhost:43429/assets/cup-abc.png')).toBe(false);

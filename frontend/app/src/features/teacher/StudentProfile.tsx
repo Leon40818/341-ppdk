@@ -10,14 +10,18 @@ import { localeBadge, localeLabel } from '../shared/ActivityPresentation';
 import { readCachedStudent, rememberStudent } from '../shared/student-cache';
 import { ProfileActions, ProfilePanels } from './ProfilePresentation';
 import { StudentEditor } from './StudentEditor';
-import { allLocal, type LocalContext } from '../../storage/database';
+import { AssignTabletsDialog } from '../classroom/AssignTabletsDialog';
+import { useOptionalClassroomEvents } from '../classroom/ClassroomEventContext';
+
 export function StudentProfile({ studentId }: { studentId: string }) {
+  const classroom = useOptionalClassroomEvents();
   const result = useQuery('student:' + studentId, async () => {
     const [student, plan] = await Promise.all([api.student(studentId), api.plan(studentId)]);
     const catalog = await api.activities(student.settings.language === 'ms' ? 'ms' : 'en');
     return { student, plan, catalog };
   });
   const [editing, setEditing] = useState(false);
+  const [assigning, setAssigning] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [archiveStale, setArchiveStale] = useState(false);
   const [archiveLatest, setArchiveLatest] = useState<Student>();
@@ -35,16 +39,7 @@ export function StudentProfile({ studentId }: { studentId: string }) {
   useEffect(() => {
     rememberStudent(student);
   }, [student]);
-  const known = useQuery('profile-known:' + studentId, async () => {
-    const session = await api.session();
-    if (session.mode !== 'TEACHER') throw new Error('Teacher identity is unavailable.');
-    return (await allLocal<LocalContext>('context:')).filter(
-      (context) =>
-        context.info.studentId === studentId &&
-        context.info.ownerTeacherId === session.teacherId &&
-        context.info.status === 'ACTIVE',
-    );
-  });
+  const assignedDevice = classroom?.devices.find((d) => d.currentStudent?.id === studentId);
   function closeArchiveDialog() {
     setArchiving(false);
     setArchiveStale(false);
@@ -137,26 +132,21 @@ export function StudentProfile({ studentId }: { studentId: string }) {
               History is retained. An existing learning arrangement is not automatically closed.
             </Notice>
           )}
-          {known.error && (
-            <Notice title="Known sessions unavailable" tone="warning" live="alert">
-              Local sessions could not be checked on this browser.
-            </Notice>
-          )}
-          {known.data?.some(
-            (context) => context.info.ownerTeacherId === student.ownerTeacherId,
-          ) && (
-            <Notice title="Active session known on this browser" tone="info">
-              <p>The original frozen activities and settings remain available on this device.</p>
-              <div className="actions">
-                {!student.archived && (
-                  <a className="button secondary" href={`/teacher/students/${studentId}/handoff`}>
-                    Resume original session
-                  </a>
-                )}
-                <a className="button secondary" href="/teacher/sync">
-                  Review known sessions
+          {assignedDevice && (
+            <Notice
+              title={`Assigned on ${assignedDevice.label}`}
+              tone="info"
+              action={
+                <a
+                  className="button secondary"
+                  href={`/teacher/classroom/observe/${encodeURIComponent(assignedDevice.classroomDeviceId)}`}
+                >
+                  Observe live
                 </a>
-              </div>
+              }
+            >
+              This student currently has a learning session assigned on{' '}
+              <strong>{assignedDevice.label}</strong>. Manage or release it from Classroom.
             </Notice>
           )}
           <ProfilePanels
@@ -164,6 +154,7 @@ export function StudentProfile({ studentId }: { studentId: string }) {
             studentId={studentId}
             data={result.data}
             onEdit={() => setEditing(true)}
+            onAssignTablet={classroom ? () => setAssigning(true) : undefined}
           />
           <ProfileActions
             student={student}
@@ -171,6 +162,13 @@ export function StudentProfile({ studentId }: { studentId: string }) {
             data={result.data}
             onArchive={() => setArchiving(true)}
           />
+          {assigning && classroom && (
+            <AssignTabletsDialog
+              students={[student]}
+              onClose={() => setAssigning(false)}
+              onDispatched={() => void classroom.reloadDevices()}
+            />
+          )}
           {editing && (
             <StudentEditor
               student={student}
