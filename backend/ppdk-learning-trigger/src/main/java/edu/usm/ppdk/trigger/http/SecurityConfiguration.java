@@ -2,6 +2,7 @@ package edu.usm.ppdk.trigger.http;
 
 import edu.usm.ppdk.cases.identity.IIdentityCase;
 import edu.usm.ppdk.types.exception.BusinessException;
+import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -11,10 +12,10 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.csrf.CsrfFilter;
-import org.springframework.security.web.csrf.CsrfException;
-import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.context.SecurityContextHolderFilter;
+import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.header.HeaderWriter;
 import org.springframework.security.web.header.writers.CacheControlHeadersWriter;
 import java.time.Clock;
@@ -59,6 +60,36 @@ public class SecurityConfiguration {
                 clockProvider.getIfAvailable(Clock::systemUTC));
     }
 
+    @Bean("kioskPairFailureRateLimiter")
+    public SlidingWindowRateLimiter kioskPairFailureRateLimiter(
+            ObjectProvider<Clock> clockProvider,
+            @Value("${ppdk.rate-limit.kiosk-pair-failure.max-requests:10}") int maxRequests,
+            @Value("${ppdk.rate-limit.kiosk-pair-failure.window-seconds:300}") long windowSeconds,
+            @Value("${ppdk.rate-limit.kiosk-pair-failure.max-keys:10000}") int maxKeys) {
+        return new SlidingWindowRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds), maxKeys,
+                clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
+    @Bean("kioskPairBurstRateLimiter")
+    public SlidingWindowRateLimiter kioskPairBurstRateLimiter(
+            ObjectProvider<Clock> clockProvider,
+            @Value("${ppdk.rate-limit.kiosk-pair-burst.max-requests:60}") int maxRequests,
+            @Value("${ppdk.rate-limit.kiosk-pair-burst.window-seconds:300}") long windowSeconds,
+            @Value("${ppdk.rate-limit.kiosk-pair-burst.max-keys:10000}") int maxKeys) {
+        return new SlidingWindowRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds), maxKeys,
+                clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
+    @Bean("kioskLiveStateRateLimiter")
+    public SlidingWindowRateLimiter kioskLiveStateRateLimiter(
+            ObjectProvider<Clock> clockProvider,
+            @Value("${ppdk.rate-limit.kiosk-live-state.max-requests:60}") int maxRequests,
+            @Value("${ppdk.rate-limit.kiosk-live-state.window-seconds:60}") long windowSeconds,
+            @Value("${ppdk.rate-limit.kiosk-live-state.max-keys:10000}") int maxKeys) {
+        return new SlidingWindowRateLimiter(maxRequests, Duration.ofSeconds(windowSeconds), maxKeys,
+                clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
     @Bean public SecurityFilterChain applicationSecurity(HttpSecurity http, ObjectProvider<IIdentityCase> identity,
                                                          ApiProblems problems, @Value("${ppdk.http.origin:https://localhost:8443}") String origin) throws Exception {
         http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -70,9 +101,14 @@ public class SecurityConfiguration {
                         DEFAULT_CACHE_CONTROL.writeHeaders(request, response);
                     }
                 }))
-                .authorizeHttpRequests(a -> a.requestMatchers("/actuator/health", "/actuator/health/**", "/content/**", "/error").permitAll()
-                        .requestMatchers("/api/v1/auth/csrf", "/api/v1/auth/session", "/api/v1/auth/login", "/api/v1/auth/register").permitAll()
-                        .requestMatchers("/api/v1/**").authenticated().anyRequest().denyAll())
+                .authorizeHttpRequests(a -> a
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/content/**", "/error").permitAll()
+                        .requestMatchers("/api/v1/auth/csrf", "/api/v1/auth/session", "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/kiosk/pair").permitAll()
+                        .requestMatchers("/api/v1/classroom/**", "/api/v1/students/**", "/api/v1/activities/**", "/api/v1/reports/**").hasRole("TEACHER")
+                        .requestMatchers("/api/v1/kiosk/**").hasRole("KIOSK")
+                        .requestMatchers("/api/v1/**").authenticated()
+                        .anyRequest().denyAll())
                 .exceptionHandling(e -> e.authenticationEntryPoint((request, response, denied) -> problems.write(request, response,
                                 new BusinessException("AUTH_REQUIRED", "Current authentication is required")))
                         .accessDeniedHandler((request, response, denied) -> problems.write(request, response,
