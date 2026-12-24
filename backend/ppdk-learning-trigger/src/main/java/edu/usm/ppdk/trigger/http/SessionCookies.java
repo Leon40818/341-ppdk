@@ -5,6 +5,7 @@ import edu.usm.ppdk.types.exception.BusinessException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ResponseCookie;
+import java.time.Duration;
 import java.util.Collections;
 
 public final class SessionCookies {
@@ -28,6 +29,9 @@ public final class SessionCookies {
     }
     public static void set(HttpServletResponse response, String credential) {
         response.addHeader("Set-Cookie", base(credential).build().toString());
+    }
+    public static void setKiosk(HttpServletResponse response, String credential, Duration maxAge) {
+        response.addHeader("Set-Cookie", base(credential).maxAge(maxAge).build().toString());
     }
     public static void clear(HttpServletResponse response) {
         response.addHeader("Set-Cookie", base("").maxAge(0).build().toString());
