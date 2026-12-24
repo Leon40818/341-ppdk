@@ -7,7 +7,7 @@ export function createHandlers(origin: string) {
   const repository = new MockRepository(typeof window !== 'undefined');
   return routes.map((c) => {
     const route = '/api/v1' + c.path.replace(/\{([^}]+)\}/g, ':$1');
-    const make = http[c.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch'];
+    const make = http[c.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete'];
     return make(origin + route, async ({ request, params }) => {
       const scenario = getScenario();
       const fault = await takeOperationFault(c.operationId);
@@ -19,6 +19,9 @@ export function createHandlers(origin: string) {
           let conflictCode = 'CONTEXT_STALE';
           if (c.operationId === 'putAttempt') conflictCode = 'ATTEMPT_CONFLICT';
           else if (c.operationId === 'registerTeacher') conflictCode = 'USERNAME_TAKEN';
+          else if (c.operationId === 'issuePairingToken' || c.operationId === 'pairKioskDevice')
+            conflictCode = 'DEVICE_LIMIT_REACHED';
+          else if (c.operationId === 'assignStudentToDevice') conflictCode = 'DEVICE_BUSY';
           const codes: Record<string, string> = {
             '401': 'AUTH_REQUIRED',
             '403': 'ROLE_FORBIDDEN',
@@ -75,9 +78,21 @@ export function createHandlers(origin: string) {
         )
           body = { ...body, items: [], ...('total' in body ? { total: 0 } : {}) };
         const headers = {
-          'Cache-Control': 'no-store',
+          'Cache-Control':
+            result.contentType === 'text/event-stream'
+              ? 'no-cache, no-store, no-transform'
+              : 'no-store',
           ...(result.version !== undefined ? { ETag: `"${result.version}"` } : {}),
+          ...(result.contentType === 'text/event-stream'
+            ? { 'Content-Type': 'text/event-stream;charset=UTF-8' }
+            : {}),
         };
+        if (result.contentType === 'text/event-stream') {
+          return new HttpResponse(typeof result.body === 'string' ? result.body : '', {
+            status: result.status ?? 200,
+            headers,
+          });
+        }
         return result.status === 204
           ? new HttpResponse(null, { status: 204, headers })
           : HttpResponse.json(body, { status: result.status ?? 200, headers });
@@ -92,6 +107,7 @@ export function createHandlers(origin: string) {
             detail: error.message,
             requestId: crypto.randomUUID(),
             ...(error.fieldErrors?.length ? { fieldErrors: error.fieldErrors } : {}),
+            ...(error.extensions ? { extensions: error.extensions } : {}),
           },
           {
             status: error.status,

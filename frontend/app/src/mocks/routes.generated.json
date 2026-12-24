@@ -195,24 +195,6 @@
     ]
   },
   {
-    "operationId": "prepareContext",
-    "path": "/learning-contexts",
-    "method": "POST",
-    "declaredStatuses": [
-      "201",
-      "401",
-      "403",
-      "404",
-      "409",
-      "422",
-      "200",
-      "400",
-      "503",
-      "413",
-      "500"
-    ]
-  },
-  {
     "operationId": "readContext",
     "path": "/learning-contexts/{contextId}",
     "method": "GET",
@@ -237,39 +219,6 @@
       "404",
       "400",
       "503",
-      "500"
-    ]
-  },
-  {
-    "operationId": "activateContext",
-    "path": "/learning-contexts/{contextId}/activate",
-    "method": "POST",
-    "declaredStatuses": [
-      "200",
-      "401",
-      "403",
-      "404",
-      "409",
-      "422",
-      "400",
-      "503",
-      "413",
-      "500"
-    ]
-  },
-  {
-    "operationId": "closeContext",
-    "path": "/learning-contexts/{contextId}/close",
-    "method": "POST",
-    "declaredStatuses": [
-      "200",
-      "401",
-      "403",
-      "404",
-      "400",
-      "503",
-      "413",
-      "422",
       "500"
     ]
   },
@@ -352,37 +301,332 @@
     ]
   },
   {
-    "operationId": "createContextTeacherSession",
-    "path": "/learning-contexts/{contextId}/teacher-session",
+    "operationId": "issuePairingToken",
+    "path": "/classroom/pairing-tokens",
     "method": "POST",
     "declaredStatuses": [
-      "200",
+      "201",
+      "400",
       "401",
       "403",
-      "429",
-      "400",
-      "503",
+      "409",
       "413",
       "422",
       "500",
-      "404"
+      "503"
     ]
   },
   {
-    "operationId": "resumeContext",
-    "path": "/learning-contexts/{contextId}/resume",
-    "method": "POST",
+    "operationId": "revokePairingToken",
+    "path": "/classroom/pairing-tokens/{tokenId}",
+    "method": "DELETE",
     "declaredStatuses": [
-      "200",
+      "204",
+      "400",
       "401",
       "403",
       "404",
-      "400",
-      "503",
       "413",
       "422",
       "500",
-      "409"
+      "503"
+    ]
+  },
+  {
+    "operationId": "listClassroomDevices",
+    "path": "/classroom/devices",
+    "method": "GET",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "renameClassroomDevice",
+    "path": "/classroom/devices/{classroomDeviceId}",
+    "method": "PATCH",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "412",
+      "413",
+      "422",
+      "428",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "unpairClassroomDevice",
+    "path": "/classroom/devices/{classroomDeviceId}",
+    "method": "DELETE",
+    "declaredStatuses": [
+      "204",
+      "400",
+      "401",
+      "403",
+      "404",
+      "413",
+      "422",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "assignStudentToDevice",
+    "path": "/classroom/devices/{classroomDeviceId}/assign",
+    "method": "POST",
+    "declaredStatuses": [
+      "201",
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "409",
+      "413",
+      "422",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "cancelDeviceAssignment",
+    "path": "/classroom/devices/{classroomDeviceId}/cancel-assign",
+    "method": "POST",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "409",
+      "413",
+      "422",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "releaseClassroomDevice",
+    "path": "/classroom/devices/{classroomDeviceId}/release",
+    "method": "POST",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "413",
+      "422",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "readDeviceObservationSnapshot",
+    "path": "/classroom/devices/{classroomDeviceId}/snapshot",
+    "method": "GET",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "acknowledgeHelpRequest",
+    "path": "/classroom/help-requests/{helpRequestId}/acknowledge",
+    "method": "POST",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "409",
+      "413",
+      "422",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "resolveHelpRequest",
+    "path": "/classroom/help-requests/{helpRequestId}/resolve",
+    "method": "POST",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "413",
+      "422",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "streamClassroomEvents",
+    "path": "/classroom/events",
+    "method": "GET",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "429",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "pairKioskDevice",
+    "path": "/kiosk/pair",
+    "method": "POST",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "409",
+      "413",
+      "422",
+      "429",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "readKioskState",
+    "path": "/kiosk/state",
+    "method": "GET",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "activateKioskContext",
+    "path": "/kiosk/contexts/{contextId}/activate",
+    "method": "POST",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "409",
+      "413",
+      "422",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "updateKioskLiveState",
+    "path": "/kiosk/live-state",
+    "method": "PUT",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "413",
+      "422",
+      "429",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "requestKioskHelp",
+    "path": "/kiosk/help-request",
+    "method": "POST",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "413",
+      "422",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "cancelKioskHelp",
+    "path": "/kiosk/help-request/cancel",
+    "method": "POST",
+    "declaredStatuses": [
+      "204",
+      "400",
+      "401",
+      "403",
+      "413",
+      "422",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "acknowledgeKioskRelease",
+    "path": "/kiosk/release-ack",
+    "method": "POST",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "413",
+      "422",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "unpairKioskSelf",
+    "path": "/kiosk/unpair-self",
+    "method": "POST",
+    "declaredStatuses": [
+      "204",
+      "400",
+      "401",
+      "403",
+      "413",
+      "422",
+      "429",
+      "500",
+      "503"
+    ]
+  },
+  {
+    "operationId": "streamKioskEvents",
+    "path": "/kiosk/events",
+    "method": "GET",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "429",
+      "500",
+      "503"
     ]
   }
 ]
