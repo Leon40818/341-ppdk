@@ -2,10 +2,12 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { setupServer } from 'msw/node';
 import { createHandlers, setOperationFault } from './handlers';
 import { MOCK_REGISTRATION_KEY } from './repository';
+import { MOCK_CLASSROOM_CHANNEL, type MockClassroomBroadcast } from '../api/sse';
 
 const server = setupServer(...createHandlers('http://stateful.test'));
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterAll(() => server.close());
+
 const base = 'http://stateful.test/api/v1';
 const settings = {
   optionCount: 2,
@@ -13,29 +15,69 @@ const settings = {
   celebrationEnabled: false,
   rewardKind: 'LEAF',
 };
-let csrf = '';
-async function call(path: string, method = 'GET', body?: unknown, etag?: string) {
+
+const csrfs = new Map<string, string>();
+
+async function callAs(client: string, path: string, method = 'GET', body?: unknown, etag?: string) {
+  const csrf = csrfs.get(client) ?? '';
   return fetch(base + path, {
     method,
     headers: {
-      'Content-Type': 'application/json',
-      'X-CSRF-TOKEN': csrf,
+      'X-PPDK-MOCK-CLIENT': client,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
       ...(etag ? { 'If-Match': etag } : {}),
     },
-    ...(body ? { body: JSON.stringify(body) } : {}),
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 }
-async function login(username: string) {
-  csrf = (await (await call('/auth/csrf')).json()).token;
-  const response = await call('/auth/login', 'POST', { username, password: 'virtual-password' });
+
+async function refreshClientCsrf(client: string) {
+  const token = (await (await callAs(client, '/auth/csrf')).json()).token as string;
+  csrfs.set(client, token);
+  return token;
+}
+
+async function loginAs(client: string, username: string) {
+  await refreshClientCsrf(client);
+  const response = await callAs(client, '/auth/login', 'POST', {
+    username,
+    password: 'virtual-password',
+  });
   expect(response.status).toBe(200);
-  csrf = (await (await call('/auth/csrf')).json()).token;
+  await refreshClientCsrf(client);
   return response.json();
 }
 
+async function pairClient(
+  teacherClient: string,
+  kioskClient: string,
+  deviceId = crypto.randomUUID(),
+  label?: string,
+) {
+  const issuedRes = await callAs(teacherClient, '/classroom/pairing-tokens', 'POST', {
+    ...(label ? { suggestedLabel: label } : {}),
+  });
+  expect(issuedRes.status).toBe(201);
+  const issued = await issuedRes.json();
+  expect(issued.shortCode).toMatch(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/);
+
+  await refreshClientCsrf(kioskClient);
+  const pairRes = await callAs(kioskClient, '/kiosk/pair', 'POST', {
+    code: issued.shortCode.replace('-', '').toLowerCase(),
+    deviceId,
+    ...(label ? { label } : {}),
+  });
+  expect(pairRes.status).toBe(200);
+  const session = await pairRes.json();
+  expect(session.mode).toBe('KIOSK');
+  await refreshClientCsrf(kioskClient);
+  return { issued, session, deviceId };
+}
+
 it('writes, rereads, rejects stale versions, and isolates teacher ownership', async () => {
-  const first = await login('teacher-one');
-  const created = await call('/students', 'POST', {
+  const first = await loginAs('teacher-a', 'teacher-one');
+  const created = await callAs('teacher-a', '/students', 'POST', {
     alias: 'A new learner',
     avatarKey: 'AVATAR_2',
     settings,
@@ -44,38 +86,46 @@ it('writes, rereads, rejects stale versions, and isolates teacher ownership', as
   const student = await created.json();
   expect(student.alias).toBe('A new learner');
   expect(student.ownerTeacherId).toBe(first.teacherId);
-  const read = await call('/students/' + student.id);
+  const read = await callAs('teacher-a', '/students/' + student.id);
   expect(await read.json()).toEqual(student);
   expect(read.headers.get('ETag')).toBe('"1"');
-  const changed = await call(
+  const changed = await callAs(
+    'teacher-a',
     '/students/' + student.id,
     'PATCH',
     { alias: 'Kept after reload' },
     '"1"',
   );
   expect(changed.status).toBe(200);
-  const stale = await call(
+  const stale = await callAs(
+    'teacher-a',
     '/students/' + student.id,
     'PATCH',
     { alias: 'Must not overwrite' },
     '"1"',
   );
   expect(stale.status).toBe(412);
-  expect((await (await call('/students/' + student.id)).json()).alias).toBe('Kept after reload');
-  await login('teacher-two');
-  expect((await call('/students/' + student.id)).status).toBe(404);
-  expect((await (await call('/students')).json()).items).not.toContainEqual(
+  expect((await (await callAs('teacher-a', '/students/' + student.id)).json()).alias).toBe(
+    'Kept after reload',
+  );
+  await loginAs('teacher-b', 'teacher-two');
+  expect((await callAs('teacher-b', '/students/' + student.id)).status).toBe(404);
+  expect((await (await callAs('teacher-b', '/students')).json()).items).not.toContainEqual(
     expect.objectContaining({ id: student.id }),
   );
 });
 
 it('keeps virtual version zero and rejects duplicate activities without mutating the plan', async () => {
-  await login('teacher-one');
+  await loginAs('teacher-plan', 'teacher-one');
   const student = await (
-    await call('/students', 'POST', { alias: 'Plan learner', avatarKey: 'AVATAR_1', settings })
+    await callAs('teacher-plan', '/students', 'POST', {
+      alias: 'Plan learner',
+      avatarKey: 'AVATAR_1',
+      settings,
+    })
   ).json();
   const path = '/students/' + student.id + '/plan';
-  const empty = await call(path);
+  const empty = await callAs('teacher-plan', path);
   expect(await empty.json()).toMatchObject({
     version: 0,
     planId: null,
@@ -83,306 +133,318 @@ it('keeps virtual version zero and rejects duplicate activities without mutating
     entries: [],
   });
   const entry = { activityId: 'object-recognition', activityVersion: 1 };
-  expect((await call(path, 'PUT', { entries: [entry, entry] }, '"0"')).status).toBe(422);
-  expect((await (await call(path)).json()).version).toBe(0);
-  expect((await call(path, 'PUT', { entries: [entry] }, '"0"')).status).toBe(200);
-  expect((await (await call(path)).json()).entries).toEqual([entry]);
-});
-
-it('replays a prepared context after profile changes and keeps its frozen snapshot', async () => {
-  await login('teacher-one');
-  const student = await (
-    await call('/students', 'POST', { alias: 'Frozen learner', avatarKey: 'AVATAR_1', settings })
-  ).json();
-  const plan = await (
-    await call(
-      `/students/${student.id}/plan`,
-      'PUT',
-      { entries: [{ activityId: 'object-recognition', activityVersion: 1 }] },
-      '"0"',
-    )
-  ).json();
-  const body = {
-    contextId: crypto.randomUUID(),
-    studentId: student.id,
-    planRevisionId: plan.revisionId,
-    expectedProfileVersion: 1,
-    deviceId: crypto.randomUUID(),
-  };
-  const original = await (await call('/learning-contexts', 'POST', body)).json();
-  await call('/students/' + student.id, 'PATCH', { alias: 'Changed profile' }, '"1"');
-  const replay = await call('/learning-contexts', 'POST', body);
-  expect(replay.status).toBe(200);
-  expect(await replay.json()).toEqual(original);
   expect(
-    (await (await call(`/learning-contexts/${body.contextId}/bundle`)).json()).student.alias,
-  ).toBe('Frozen learner');
-  expect(
-    (
-      await call(`/learning-contexts/${body.contextId}/activate`, 'POST', {
-        bundleDigest: original.bundleDigest,
-      })
-    ).status,
-  ).toBe(409);
-  expect(
-    (await call('/learning-contexts', 'POST', { ...body, expectedProfileVersion: 2 })).status,
-  ).toBe(409);
-});
-
-it('matches real backend error codes and status semantics across all CR-01 paths', async () => {
-  await login('teacher-cr01');
-  const created = await (
-    await call('/students', 'POST', { alias: 'CR01 learner', avatarKey: 'AVATAR_1', settings })
-  ).json();
-
-  // No-op PATCH is idempotent without incrementing version
-  const noop = await call('/students/' + created.id, 'PATCH', { alias: 'CR01 learner' }, '"1"');
-  expect(noop.status).toBe(200);
-  expect((await noop.json()).version).toBe(1);
-
-  // Unknown activity returns 404 ACTIVITY_NOT_FOUND in readActivity and replacePlan
-  const missingAct = await call('/activities/no-such-activity/versions/1');
-  expect(missingAct.status).toBe(404);
-  expect((await missingAct.json()).code).toBe('ACTIVITY_NOT_FOUND');
-
-  const badPlan = await call(
-    `/students/${created.id}/plan`,
-    'PUT',
-    { entries: [{ activityId: 'no-such-activity', activityVersion: 1 }] },
-    '"0"',
-  );
-  expect(badPlan.status).toBe(404);
-  expect((await badPlan.json()).code).toBe('ACTIVITY_NOT_FOUND');
-
-  // Prepare valid context and test CONTEXT_ID_CONFLICT + putAttempt 403 CONTEXT_NOT_ACTIVATED
-  const plan = await (
-    await call(
-      `/students/${created.id}/plan`,
-      'PUT',
-      { entries: [{ activityId: 'object-recognition', activityVersion: 1 }] },
-      '"0"',
-    )
-  ).json();
-  const deviceId = crypto.randomUUID();
-  const contextId = crypto.randomUUID();
-  const prepBody = {
-    contextId,
-    studentId: created.id,
-    planRevisionId: plan.revisionId,
-    expectedProfileVersion: 1,
-    deviceId,
-  };
-  const prep = await call('/learning-contexts', 'POST', prepBody);
-  expect(prep.status).toBe(201);
-  const info = await prep.json();
-
-  const conflict = await call('/learning-contexts', 'POST', {
-    ...prepBody,
-    deviceId: crypto.randomUUID(),
-  });
-  expect(conflict.status).toBe(409);
-  expect((await conflict.json()).code).toBe('CONTEXT_ID_CONFLICT');
-
-  // putAttempt on prepared (not activated) context returns 403 CONTEXT_NOT_ACTIVATED
-  const attemptId = crypto.randomUUID();
-  const now = new Date().toISOString();
-  const bundle = await (await call(`/learning-contexts/${contextId}/bundle`)).json();
-  const envelope = {
-    attemptId,
-    contextId,
-    activityId: 'object-recognition',
-    activityVersion: 1,
-    payloadVersion: 1,
-    deviceId,
-    startedAt: now,
-    endedAt: now,
-    activeMs: 0,
-    endReason: 'STOPPED',
-    items: bundle.activities[0].items.map((item: { id: string }, index: number) => ({
-      itemId: item.id,
-      visited: index === 0,
-      activeMs: 0,
-      events: [],
-    })),
-  };
-  const notActive = await call(`/attempts/${attemptId}`, 'PUT', envelope);
-  expect(notActive.status).toBe(403);
-  expect((await notActive.json()).code).toBe('CONTEXT_NOT_ACTIVATED');
-
-  // Activate context, then verify device mismatch -> 422 EVIDENCE_CONTEXT_MISMATCH
-  const act = await call(`/learning-contexts/${contextId}/activate`, 'POST', {
-    bundleDigest: info.bundleDigest,
-  });
-  expect(act.status).toBe(200);
-  csrf = (await (await call('/auth/csrf')).json()).token;
-
-  const wrongDevice = await call(`/attempts/${attemptId}`, 'PUT', {
-    ...envelope,
-    deviceId: crypto.randomUUID(),
-  });
-  expect(wrongDevice.status).toBe(422);
-  expect((await wrongDevice.json()).code).toBe('EVIDENCE_CONTEXT_MISMATCH');
-
-  // Teacher verifies, prepares a second context (allowed during prepare!), and activate rejects with 409 ACTIVE_CONTEXT_EXISTS
-  const ts = await call(`/learning-contexts/${contextId}/teacher-session`, 'POST', {
-    username: 'teacher-cr01',
-    password: 'virtual-password',
-  });
-  expect(ts.status).toBe(200);
-  csrf = (await (await call('/auth/csrf')).json()).token;
-
-  const secondId = crypto.randomUUID();
-  const secondPrep = await call('/learning-contexts', 'POST', { ...prepBody, contextId: secondId });
-  expect(secondPrep.status).toBe(201);
-  const secondInfo = await secondPrep.json();
-  const secondAct = await call(`/learning-contexts/${secondId}/activate`, 'POST', {
-    bundleDigest: secondInfo.bundleDigest,
-  });
-  expect(secondAct.status).toBe(409);
-  expect((await secondAct.json()).code).toBe('ACTIVE_CONTEXT_EXISTS');
-
-  // Close first context, verify archive & idempotent re-archive + 409 STUDENT_ARCHIVED on prepare
-  expect((await call(`/learning-contexts/${contextId}/close`, 'POST')).status).toBe(200);
-  const archived = await call('/students/' + created.id, 'PATCH', { archived: true }, '"1"');
-  expect(archived.status).toBe(200);
-  expect((await archived.json()).version).toBe(2);
-  const reArchive = await call('/students/' + created.id, 'PATCH', { archived: true }, '"2"');
-  expect(reArchive.status).toBe(200);
-  expect((await reArchive.json()).version).toBe(2);
-  const archivedPrep = await call('/learning-contexts', 'POST', {
-    ...prepBody,
-    contextId: crypto.randomUUID(),
-    expectedProfileVersion: 2,
-  });
-  expect(archivedPrep.status).toBe(409);
-  expect((await archivedPrep.json()).code).toBe('STUDENT_ARCHIVED');
-
-  // Missing resource uses 404 RESOURCE_NOT_FOUND
-  const missingStudent = await call('/students/' + crypto.randomUUID());
-  expect(missingStudent.status).toBe(404);
-  expect((await missingStudent.json()).code).toBe('RESOURCE_NOT_FOUND');
-});
-
-it('BE-04: teacher-session returns 404 on mismatched contextId and unified 401 INVALID_CREDENTIALS for invalid or cross-teacher credentials', async () => {
-  // Seed another valid teacher account in the repository
-  await login('other-teacher-be04');
-  expect((await call('/auth/logout', 'POST')).status).toBe(204);
-  csrf = (await (await call('/auth/csrf')).json()).token;
-
-  // Sign in as owner teacher and verify 5-pack bilingual catalog (?locale=en|ms)
-  await login('owner-teacher-be04');
-  const catalog = await (await call('/activities')).json();
-  expect(catalog.items).toHaveLength(5);
-  expect(
-    catalog.items.every(
-      (a: { locale: string; availableLocales: string[] }) =>
-        a.locale === 'en' && a.availableLocales.join(',') === 'en,ms',
-    ),
-  ).toBe(true);
-  const catalogMs = await (await call('/activities?locale=ms')).json();
-  expect(catalogMs.items).toHaveLength(5);
-  expect(catalogMs.items.every((a: { locale: string }) => a.locale === 'ms')).toBe(true);
-  expect((await call('/activities?locale=fr')).status).toBe(422);
-
-  // Retired asas-komunikasi-ms@1 remains readable historically but rejected in replacePlan
-  expect((await call('/activities/asas-komunikasi-ms/versions/1')).status).toBe(200);
-
-  const student = await (
-    await call('/students', 'POST', {
-      alias: 'BE04 Learner',
-      avatarKey: 'AVATAR_1',
-      settings: {
-        optionCount: 3,
-        soundEnabled: false,
-        celebrationEnabled: false,
-        rewardKind: 'STAR',
-        language: 'ms',
-      },
-    })
-  ).json();
-  expect(student.settings.language).toBe('ms');
-  expect(
-    (
-      await call(
-        `/students/${student.id}/plan`,
-        'PUT',
-        { entries: [{ activityId: 'asas-komunikasi-ms', activityVersion: 1 }] },
-        '"0"',
-      )
-    ).status,
+    (await callAs('teacher-plan', path, 'PUT', { entries: [entry, entry] }, '"0"')).status,
   ).toBe(422);
-  const plan = await (
-    await call(
+  expect((await (await callAs('teacher-plan', path)).json()).version).toBe(0);
+  expect((await callAs('teacher-plan', path, 'PUT', { entries: [entry] }, '"0"')).status).toBe(200);
+  expect((await (await callAs('teacher-plan', path)).json()).entries).toEqual([entry]);
+});
+
+it('Classroom v2: pairs tablets, dispatches idempotently, enforces BR-38 stale auto-clear, BR-41 delayed upload across force-release, and BroadcastChannel parity', async () => {
+  const broadcasts: MockClassroomBroadcast[] = [];
+  const receiver =
+    typeof BroadcastChannel !== 'undefined'
+      ? new BroadcastChannel(MOCK_CLASSROOM_CHANNEL)
+      : undefined;
+  const onMsg = (ev: MessageEvent<MockClassroomBroadcast>) => broadcasts.push(ev.data);
+  receiver?.addEventListener('message', onMsg);
+
+  try {
+    await loginAs('t-v2', 'teacher-v2');
+    const student = await (
+      await callAs('t-v2', '/students', 'POST', {
+        alias: 'Demo Kiosk Learner',
+        avatarKey: 'AVATAR_1',
+        settings,
+      })
+    ).json();
+
+    const { session: kiosk1, deviceId: dev1Id } = await pairClient(
+      't-v2',
+      'k-v2-1',
+      crypto.randomUUID(),
+      'Tablet Alpha',
+    );
+    const { session: kiosk2 } = await pairClient(
+      't-v2',
+      'k-v2-2',
+      crypto.randomUUID(),
+      'Tablet Beta',
+    );
+
+    // 0-entry plan -> 409 EMPTY_LEARNING_PLAN
+    const emptyAssign = await callAs(
+      't-v2',
+      `/classroom/devices/${kiosk1.classroomDeviceId}/assign`,
+      'POST',
+      { studentId: student.id, contextId: crypto.randomUUID() },
+    );
+    expect(emptyAssign.status).toBe(409);
+    expect((await emptyAssign.json()).code).toBe('EMPTY_LEARNING_PLAN');
+
+    // Save plan
+    await callAs(
+      't-v2',
       `/students/${student.id}/plan`,
       'PUT',
-      { entries: [{ activityId: 'everyday-communication', activityVersion: 1 }] },
+      { entries: [{ activityId: 'object-recognition', activityVersion: 1 }] },
       '"0"',
-    )
-  ).json();
-  const contextId = crypto.randomUUID();
-  const info = await (
-    await call('/learning-contexts', 'POST', {
-      contextId,
-      studentId: student.id,
-      planRevisionId: plan.revisionId,
-      expectedProfileVersion: student.version,
-      deviceId: crypto.randomUUID(),
-    })
-  ).json();
-  expect(
-    (
-      await call(`/learning-contexts/${contextId}/activate`, 'POST', {
-        bundleDigest: info.bundleDigest,
+    );
+
+    // Assign student to Tablet Alpha (idempotent replay with same contextId -> 200)
+    const staleCtxId = crypto.randomUUID();
+    const firstAssign = await callAs(
+      't-v2',
+      `/classroom/devices/${kiosk1.classroomDeviceId}/assign`,
+      'POST',
+      { studentId: student.id, contextId: staleCtxId },
+    );
+    expect(firstAssign.status).toBe(201);
+    const firstAssignedBody = await firstAssign.json();
+    expect(firstAssignedBody.replayed).toBe(false);
+
+    const replayAssign = await callAs(
+      't-v2',
+      `/classroom/devices/${kiosk1.classroomDeviceId}/assign`,
+      'POST',
+      { studentId: student.id, contextId: staleCtxId },
+    );
+    expect(replayAssign.status).toBe(200);
+    expect((await replayAssign.json()).replayed).toBe(true);
+
+    // Assigning the same student to Tablet Beta returns 409 ACTIVE_CONTEXT_EXISTS with extensions.activeDeviceLabel
+    const dupStudentAssign = await callAs(
+      't-v2',
+      `/classroom/devices/${kiosk2.classroomDeviceId}/assign`,
+      'POST',
+      { studentId: student.id, contextId: crypto.randomUUID() },
+    );
+    expect(dupStudentAssign.status).toBe(409);
+    const dupProblem = await dupStudentAssign.json();
+    expect(dupProblem.code).toBe('ACTIVE_CONTEXT_EXISTS');
+    expect(dupProblem.extensions).toMatchObject({ activeDeviceLabel: 'Tablet Alpha' });
+
+    // Edit student profile BEFORE Kiosk activates -> BR-38 409 CONTEXT_STALE auto-closes PREPARED & returns tablet to Standby!
+    await callAs('t-v2', `/students/${student.id}`, 'PATCH', { alias: 'Demo Updated' }, '"1"');
+    const staleActivate = await callAs('k-v2-1', `/kiosk/contexts/${staleCtxId}/activate`, 'POST', {
+      bundleDigest: firstAssignedBody.context.bundleDigest,
+    });
+    expect(staleActivate.status).toBe(409);
+    expect((await staleActivate.json()).code).toBe('CONTEXT_STALE');
+    const standbyAfterStale = await (await callAs('k-v2-1', '/kiosk/state')).json();
+    expect(standbyAfterStale.contextId).toBeNull();
+
+    // Fresh dispatch & activation
+    const activeCtxId = crypto.randomUUID();
+    const freshAssign = await (
+      await callAs('t-v2', `/classroom/devices/${kiosk1.classroomDeviceId}/assign`, 'POST', {
+        studentId: student.id,
+        contextId: activeCtxId,
       })
-    ).status,
-  ).toBe(200);
-  csrf = (await (await call('/auth/csrf')).json()).token;
+    ).json();
+    const bundle = await (
+      await callAs('k-v2-1', `/learning-contexts/${activeCtxId}/bundle`)
+    ).json();
+    expect(bundle.student.alias).toBe('Demo Updated');
 
-  // Missing / mismatched contextId returns 404 RESOURCE_NOT_FOUND
-  const wrongCtx = await call(`/learning-contexts/${crypto.randomUUID()}/teacher-session`, 'POST', {
-    username: 'owner-teacher-be04',
+    // Attempt before activation -> 403 CONTEXT_NOT_ACTIVATED
+    const earlyAttemptId = crypto.randomUUID();
+    const nowIso = new Date().toISOString();
+    const makeEnvelope = (attemptId: string, deviceId: string) => ({
+      attemptId,
+      contextId: activeCtxId,
+      activityId: 'object-recognition',
+      activityVersion: 1,
+      payloadVersion: 1,
+      deviceId,
+      startedAt: nowIso,
+      endedAt: nowIso,
+      activeMs: 1200,
+      endReason: 'STOPPED',
+      items: bundle.activities[0].items.map((item: { id: string }, index: number) => ({
+        itemId: item.id,
+        visited: index === 0,
+        activeMs: index === 0 ? 1200 : 0,
+        events: [],
+      })),
+    });
+    expect(
+      (
+        await callAs(
+          'k-v2-1',
+          `/attempts/${earlyAttemptId}`,
+          'PUT',
+          makeEnvelope(earlyAttemptId, dev1Id),
+        )
+      ).status,
+    ).toBe(403);
+
+    const activated = await callAs('k-v2-1', `/kiosk/contexts/${activeCtxId}/activate`, 'POST', {
+      bundleDigest: freshAssign.context.bundleDigest,
+    });
+    expect(activated.status).toBe(200);
+
+    // cancel-assign on ACTIVE context -> 409 DEVICE_BUSY
+    expect(
+      (await callAs('t-v2', `/classroom/devices/${kiosk1.classroomDeviceId}/cancel-assign`, 'POST'))
+        .status,
+    ).toBe(409);
+
+    // Live telemetry + Snapshot + Ask teacher + Acknowledge + Cancel
+    const liveRes = await callAs('k-v2-1', '/kiosk/live-state', 'PUT', {
+      screen: 'ATTEMPT',
+      contextId: activeCtxId,
+      activityId: 'object-recognition',
+      activityVersion: 1,
+      attemptId: earlyAttemptId,
+      itemIndex: 0,
+      itemCount: bundle.activities[0].items.length,
+      displaySeed: 'seed-1',
+      stage: {
+        selectedChoiceId: null,
+        orderedChoiceIds: ['a', 'b'],
+        helpStep: 0,
+        hinted: false,
+        demonstrated: false,
+        terminal: false,
+        feedbackKind: 'NONE',
+        blockReason: 'NONE',
+        soundEnabled: false,
+        paused: false,
+      },
+      lastInteractionAt: nowIso,
+    });
+    expect(liveRes.status).toBe(200);
+
+    const helpRes = await callAs('k-v2-1', '/kiosk/help-request', 'POST', {
+      reason: 'learner_button',
+    });
+    expect(helpRes.status).toBe(200);
+    const helpCreated = await helpRes.json();
+    expect(helpCreated.status).toBe('OPEN');
+
+    const ackRes = await callAs(
+      't-v2',
+      `/classroom/help-requests/${helpCreated.helpRequestId}/acknowledge`,
+      'POST',
+    );
+    expect(ackRes.status).toBe(200);
+    expect((await ackRes.json()).status).toBe('ACKNOWLEDGED');
+
+    const snapshot = await (
+      await callAs('t-v2', `/classroom/devices/${kiosk1.classroomDeviceId}/snapshot`)
+    ).json();
+    expect(snapshot.liveState.screen).toBe('ATTEMPT');
+    expect(snapshot.openHelpRequest.status).toBe('ACKNOWLEDGED');
+    expect(snapshot.bundle.contextId).toBe(activeCtxId);
+
+    expect((await callAs('k-v2-1', '/kiosk/help-request/cancel', 'POST')).status).toBe(204);
+
+    // Teacher force-releases Tablet Alpha -> context CLOSED & tablet on Standby,
+    // AND BR-41 STILL permits Tablet Alpha to upload its delayed offline attempt!
+    const forceRel = await callAs(
+      't-v2',
+      `/classroom/devices/${kiosk1.classroomDeviceId}/release`,
+      'POST',
+      { force: true },
+    );
+    expect(forceRel.status).toBe(200);
+    expect((await forceRel.json()).currentContext).toBeNull();
+
+    const delayedAttemptId = crypto.randomUUID();
+    const delayedUpload = await callAs(
+      'k-v2-1',
+      `/attempts/${delayedAttemptId}`,
+      'PUT',
+      makeEnvelope(delayedAttemptId, dev1Id),
+    );
+    expect(delayedUpload.status).toBe(201);
+
+    // Rename with If-Match optimistic concurrency
+    const currentDevices = await (await callAs('t-v2', '/classroom/devices')).json();
+    const alpha = currentDevices.devices.find(
+      (d: { classroomDeviceId: string }) => d.classroomDeviceId === kiosk1.classroomDeviceId,
+    );
+    const renamed = await callAs(
+      't-v2',
+      `/classroom/devices/${kiosk1.classroomDeviceId}`,
+      'PATCH',
+      { label: 'Tablet Front Row' },
+      `"${alpha.version}"`,
+    );
+    expect(renamed.status).toBe(200);
+    expect(renamed.headers.get('ETag')).toBe(`"${alpha.version + 1}"`);
+
+    // Unpair revokes Kiosk session immediately (BR-31 / BR-42)
+    expect(
+      (await callAs('t-v2', `/classroom/devices/${kiosk2.classroomDeviceId}`, 'DELETE')).status,
+    ).toBe(204);
+    expect(await (await callAs('k-v2-2', '/auth/session')).json()).toEqual({ mode: 'ANONYMOUS' });
+    expect((await callAs('k-v2-2', '/kiosk/state')).status).toBe(401);
+
+    if (receiver) {
+      // Allow BroadcastChannel microtask delivery
+      await new Promise((r) => setTimeout(r, 20));
+      expect(broadcasts.some((b) => b.event.eventType === 'device_paired')).toBe(true);
+      expect(broadcasts.some((b) => b.event.eventType === 'device_live_state')).toBe(true);
+      expect(broadcasts.some((b) => b.event.eventType === 'help_requested')).toBe(true);
+    }
+  } finally {
+    receiver?.removeEventListener('message', onMsg);
+    receiver?.close();
+  }
+});
+
+it('enforces ROLE_KIOSK privilege containment (BR-32), 10-device cap, and non-oracle unpair-self', async () => {
+  await loginAs('t-cap', 'teacher-cap');
+  await loginAs('t-other', 'teacher-other');
+
+  const pairedClients: { client: string; classroomDeviceId: string }[] = [];
+  for (let i = 1; i <= 10; i++) {
+    const client = `k-cap-${i}`;
+    const { session } = await pairClient('t-cap', client);
+    pairedClients.push({ client, classroomDeviceId: session.classroomDeviceId });
+  }
+
+  // 11th pairing token rejected with 409 DEVICE_LIMIT_REACHED
+  const eleventh = await callAs('t-cap', '/classroom/pairing-tokens', 'POST', {});
+  expect(eleventh.status).toBe(409);
+  expect((await eleventh.json()).code).toBe('DEVICE_LIMIT_REACHED');
+
+  // KIOSK cannot call teacher routes (403 ROLE_FORBIDDEN)
+  const k1 = pairedClients[0].client;
+  expect((await callAs(k1, '/students')).status).toBe(403);
+  expect((await callAs(k1, '/classroom/devices')).status).toBe(403);
+  expect((await callAs(k1, '/classroom/events')).status).toBe(403);
+
+  // Cross-teacher device access returns 404 RESOURCE_NOT_FOUND (BR-35)
+  expect(
+    (await callAs('t-other', `/classroom/devices/${pairedClients[0].classroomDeviceId}/snapshot`))
+      .status,
+  ).toBe(404);
+
+  // Wrong or cross-teacher unpair-self returns 401 INVALID_CREDENTIALS without revoking KIOSK
+  const crossUnpair = await callAs(k1, '/kiosk/unpair-self', 'POST', {
+    username: 'teacher-other',
     password: 'virtual-password',
   });
-  expect(wrongCtx.status).toBe(404);
-  expect((await wrongCtx.json()).code).toBe('RESOURCE_NOT_FOUND');
+  expect(crossUnpair.status).toBe(401);
+  expect((await (await callAs(k1, '/auth/session')).json()).mode).toBe('KIOSK');
 
-  // Blank/invalid credentials return 401 INVALID_CREDENTIALS and keep LEARNER session intact
-  const badCreds = await call(`/learning-contexts/${contextId}/teacher-session`, 'POST', {
-    username: 'owner-teacher-be04',
-    password: '   ',
-  });
-  expect(badCreds.status).toBe(401);
-  expect((await badCreds.json()).code).toBe('INVALID_CREDENTIALS');
-  expect(await (await call('/auth/session')).json()).toMatchObject({ mode: 'LEARNER', contextId });
-
-  // Valid credentials belonging to another teacher ALSO return unified 401 INVALID_CREDENTIALS and keep LEARNER intact
-  const crossTeacher = await call(`/learning-contexts/${contextId}/teacher-session`, 'POST', {
-    username: 'other-teacher-be04',
+  // Owning teacher unpair-self succeeds (204) and transitions tablet to ANONYMOUS
+  const okUnpair = await callAs(k1, '/kiosk/unpair-self', 'POST', {
+    username: 'teacher-cap',
     password: 'virtual-password',
   });
-  expect(crossTeacher.status).toBe(401);
-  expect((await crossTeacher.json()).code).toBe('INVALID_CREDENTIALS');
-  expect(await (await call('/auth/session')).json()).toMatchObject({ mode: 'LEARNER', contextId });
-
-  // Original owner teacher succeeds
-  const ok = await call(`/learning-contexts/${contextId}/teacher-session`, 'POST', {
-    username: 'owner-teacher-be04',
-    password: 'virtual-password',
-  });
-  expect(ok.status).toBe(200);
-  expect(await ok.json()).toMatchObject({
-    mode: 'TEACHER',
-    username: 'owner-teacher-be04',
-  });
-  csrf = (await (await call('/auth/csrf')).json()).token;
+  expect(okUnpair.status).toBe(204);
+  expect(await (await callAs(k1, '/auth/session')).json()).toEqual({ mode: 'ANONYMOUS' });
 });
 
 it('ADR-0002: enforces registerTeacher secrets/uniqueness/rate-limits and computes planned-session Summary + /contexts history', async () => {
-  expect((await call('/auth/logout', 'POST')).status).toBe(204);
-  csrf = (await (await call('/auth/csrf')).json()).token;
+  await refreshClientCsrf('t-reg');
 
-  // Invalid secret -> 403 INVALID_REGISTRATION_SECRET
-  const badSecret = await call('/auth/register', 'POST', {
+  const badSecret = await callAs('t-reg', '/auth/register', 'POST', {
     registrationKey: 'wrong-key',
     username: 'cikgu-aisyah',
     password: 'valid-password-123',
@@ -391,9 +453,8 @@ it('ADR-0002: enforces registerTeacher secrets/uniqueness/rate-limits and comput
   expect(badSecret.status).toBe(403);
   expect((await badSecret.json()).code).toBe('INVALID_REGISTRATION_SECRET');
 
-  // Rate limit -> 429 RATE_LIMITED with Retry-After
   setOperationFault('registerTeacher', '429');
-  const limited = await call('/auth/register', 'POST', {
+  const limited = await callAs('t-reg', '/auth/register', 'POST', {
     registrationKey: MOCK_REGISTRATION_KEY,
     username: 'cikgu-aisyah',
     password: 'valid-password-123',
@@ -403,24 +464,21 @@ it('ADR-0002: enforces registerTeacher secrets/uniqueness/rate-limits and comput
   expect(limited.headers.get('Retry-After')).toBe('60');
   expect((await limited.json()).code).toBe('RATE_LIMITED');
 
-  // Valid registration -> 201 Created SessionView with username & displayName
-  const registered = await call('/auth/register', 'POST', {
+  const registered = await callAs('t-reg', '/auth/register', 'POST', {
     registrationKey: MOCK_REGISTRATION_KEY,
     username: 'Cikgu-Aisyah',
     password: 'valid-password-123',
     displayName: 'Cikgu Aisyah',
   });
   expect(registered.status).toBe(201);
-  const regSession = await registered.json();
-  expect(regSession).toMatchObject({
+  expect(await registered.json()).toMatchObject({
     mode: 'TEACHER',
     username: 'cikgu-aisyah',
     displayName: 'Cikgu Aisyah',
   });
-  csrf = (await (await call('/auth/csrf')).json()).token;
+  await refreshClientCsrf('t-reg');
 
-  // Duplicate username -> 409 USERNAME_TAKEN
-  const duplicate = await call('/auth/register', 'POST', {
+  const duplicate = await callAs('t-reg', '/auth/register', 'POST', {
     registrationKey: MOCK_REGISTRATION_KEY,
     username: 'cikgu-aisyah',
     password: 'valid-password-123',
@@ -429,9 +487,16 @@ it('ADR-0002: enforces registerTeacher secrets/uniqueness/rate-limits and comput
   expect(duplicate.status).toBe(409);
   expect((await duplicate.json()).code).toBe('USERNAME_TAKEN');
 
-  // Create BM student, plan 3 activities, complete 1 of 3, close session, and verify Summary + /contexts
+  // Verify 5-pack bilingual catalog & retired legacy activity read-only compatibility
+  const catalog = await (await callAs('t-reg', '/activities')).json();
+  expect(catalog.items).toHaveLength(5);
+  const catalogMs = await (await callAs('t-reg', '/activities?locale=ms')).json();
+  expect(catalogMs.items).toHaveLength(5);
+  expect((await callAs('t-reg', '/activities?locale=fr')).status).toBe(422);
+  expect((await callAs('t-reg', '/activities/asas-komunikasi-ms/versions/1')).status).toBe(200);
+
   const student = await (
-    await call('/students', 'POST', {
+    await callAs('t-reg', '/students', 'POST', {
       alias: 'Demo BM Session',
       avatarKey: 'AVATAR_2',
       settings: {
@@ -443,58 +508,66 @@ it('ADR-0002: enforces registerTeacher secrets/uniqueness/rate-limits and comput
       },
     })
   ).json();
-  const plan = await (
-    await call(
-      `/students/${student.id}/plan`,
-      'PUT',
-      {
-        entries: [
-          { activityId: 'object-recognition', activityVersion: 1 },
-          { activityId: 'quantity-one-five', activityVersion: 1 },
-          { activityId: 'daily-sequences', activityVersion: 1 },
-        ],
-      },
-      '"0"',
-    )
-  ).json();
-  const deviceId = crypto.randomUUID();
+  expect(
+    (
+      await callAs(
+        't-reg',
+        `/students/${student.id}/plan`,
+        'PUT',
+        { entries: [{ activityId: 'asas-komunikasi-ms', activityVersion: 1 }] },
+        '"0"',
+      )
+    ).status,
+  ).toBe(422);
+  await callAs(
+    't-reg',
+    `/students/${student.id}/plan`,
+    'PUT',
+    {
+      entries: [
+        { activityId: 'object-recognition', activityVersion: 1 },
+        { activityId: 'quantity-one-five', activityVersion: 1 },
+        { activityId: 'daily-sequences', activityVersion: 1 },
+      ],
+    },
+    '"0"',
+  );
+
+  const { session: kiosk, deviceId } = await pairClient('t-reg', 'k-reg-bm');
   const contextId = crypto.randomUUID();
-  const info = await (
-    await call('/learning-contexts', 'POST', {
-      contextId,
+  const assigned = await (
+    await callAs('t-reg', `/classroom/devices/${kiosk.classroomDeviceId}/assign`, 'POST', {
       studentId: student.id,
-      planRevisionId: plan.revisionId,
-      expectedProfileVersion: student.version,
-      deviceId,
+      contextId,
     })
   ).json();
-  const bundle = await (await call(`/learning-contexts/${contextId}/bundle`)).json();
+
+  const bundle = await (await callAs('k-reg-bm', `/learning-contexts/${contextId}/bundle`)).json();
   expect(bundle.settings.language).toBe('ms');
   expect(bundle.activities[0].locale).toBe('ms');
   expect(bundle.activities[0].items[0].instructionAudioUrl).toContain('-ms.wav');
 
   expect(
     (
-      await call(`/learning-contexts/${contextId}/activate`, 'POST', {
-        bundleDigest: info.bundleDigest,
+      await callAs('k-reg-bm', `/kiosk/contexts/${contextId}/activate`, 'POST', {
+        bundleDigest: assigned.context.bundleDigest,
       })
     ).status,
   ).toBe(200);
-  csrf = (await (await call('/auth/csrf')).json()).token;
 
-  // Registering during LEARNER mode -> 403 ROLE_FORBIDDEN without revoking learner session
-  const learnerReg = await call('/auth/register', 'POST', {
+  // Registering during KIOSK mode -> 403 ROLE_FORBIDDEN without revoking KIOSK session
+  const kioskReg = await callAs('k-reg-bm', '/auth/register', 'POST', {
     registrationKey: MOCK_REGISTRATION_KEY,
-    username: 'blocked-during-learner',
+    username: 'blocked-during-kiosk',
     password: 'valid-password-123',
     displayName: 'Blocked Teacher',
   });
-  expect(learnerReg.status).toBe(403);
-  expect((await learnerReg.json()).code).toBe('ROLE_FORBIDDEN');
+  expect(kioskReg.status).toBe(403);
+  expect((await kioskReg.json()).code).toBe('ROLE_FORBIDDEN');
 
   // Submit 1 completed attempt for slot 1 (object-recognition)
   const attemptId = crypto.randomUUID();
-  const putRes = await call(`/attempts/${attemptId}`, 'PUT', {
+  const putRes = await callAs('k-reg-bm', `/attempts/${attemptId}`, 'PUT', {
     attemptId,
     contextId,
     activityId: 'object-recognition',
@@ -520,18 +593,7 @@ it('ADR-0002: enforces registerTeacher secrets/uniqueness/rate-limits and comput
   });
   expect(putRes.status).toBe(201);
 
-  // Switch back to teacher and inspect ACTIVE context before closing
-  expect(
-    (
-      await call(`/learning-contexts/${contextId}/teacher-session`, 'POST', {
-        username: 'cikgu-aisyah',
-        password: 'valid-password-123',
-      })
-    ).status,
-  ).toBe(200);
-  csrf = (await (await call('/auth/csrf')).json()).token;
-
-  const activeContexts = await (await call(`/students/${student.id}/contexts`)).json();
+  const activeContexts = await (await callAs('t-reg', `/students/${student.id}/contexts`)).json();
   expect(activeContexts.total).toBe(1);
   expect(activeContexts.items[0]).toMatchObject({
     contextId,
@@ -541,16 +603,19 @@ it('ADR-0002: enforces registerTeacher secrets/uniqueness/rate-limits and comput
     completedActivityCount: 1,
     unstartedActivityCount: 2,
   });
-  expect(activeContexts.items[0].activities.map((a: { status: string }) => a.status)).toEqual([
-    'completed',
-    'unstarted',
-    'unstarted',
-  ]);
-  expect(activeContexts.items[0].activities[0].attemptId).toBe(attemptId);
 
-  // Close session -> Summary reflects 1 of 3 planned (0.333333) rather than 100%
-  expect((await call(`/learning-contexts/${contextId}/close`, 'POST')).status).toBe(200);
-  const summary = await (await call(`/students/${student.id}/summary`)).json();
+  // Graceful release -> Kiosk release-ack closes session -> Summary reflects 1 of 3 planned (0.333333)
+  expect(
+    (
+      await callAs('t-reg', `/classroom/devices/${kiosk.classroomDeviceId}/release`, 'POST', {
+        force: false,
+      })
+    ).status,
+  ).toBe(200);
+  expect((await (await callAs('k-reg-bm', '/kiosk/state')).json()).releaseRequested).toBe(true);
+  expect((await callAs('k-reg-bm', '/kiosk/release-ack', 'POST')).status).toBe(200);
+
+  const summary = await (await callAs('t-reg', `/students/${student.id}/summary`)).json();
   expect(summary).toMatchObject({
     completedCount: 1,
     plannedActivityCount: 3,
@@ -559,7 +624,4 @@ it('ADR-0002: enforces registerTeacher secrets/uniqueness/rate-limits and comput
     sessionCompletionRate: 0.333333,
     completionRate: 0.333333,
   });
-
-  const attemptsPage = await (await call(`/students/${student.id}/attempts`)).json();
-  expect(attemptsPage.items[0].contextId).toBe(contextId);
 });

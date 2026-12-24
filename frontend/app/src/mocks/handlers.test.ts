@@ -15,7 +15,13 @@ for (const c of cases)
       ...(c.request ? { body: JSON.stringify(c.request) } : {}),
     });
     expect(response.status).toBe(c.status);
-    if (c.status !== 204) expect(await response.json()).toEqual(c.body);
+    if (c.status !== 204) {
+      if (response.headers.get('content-type')?.includes('text/event-stream')) {
+        expect(await response.text()).toEqual(c.body);
+      } else {
+        expect(await response.json()).toEqual(c.body);
+      }
+    }
   });
 it('injects recoverable error and empty catalog independently', async () => {
   setScenario('503');

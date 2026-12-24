@@ -7,7 +7,9 @@ export { setScenario } from './scenarios';
 export function createFixtureHandlers(origin: string) {
   return cases.map((c) => {
     const route = '/api/v1' + c.path.replace(/\{([^}]+)\}/g, ':$1');
-    const make = http[c.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch'];
+    const make = http[c.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete'];
+    const isSse =
+      c.operationId === 'streamClassroomEvents' || c.operationId === 'streamKioskEvents';
     return make(origin + route, async () => {
       const scenario = getScenario();
       if (scenario === 'slow') await delay(1200);
@@ -59,6 +61,14 @@ export function createFixtureHandlers(origin: string) {
       const headers = new Headers({ 'Cache-Control': 'no-store' });
       for (const [key, value] of Object.entries(c.headers))
         if (value !== undefined) headers.set(key, value);
+      if (isSse) {
+        headers.set('Content-Type', 'text/event-stream;charset=UTF-8');
+        headers.set('Cache-Control', 'no-cache, no-store, no-transform');
+        return new HttpResponse(typeof body === 'string' ? body : String(body ?? ''), {
+          status: c.status,
+          headers,
+        });
+      }
       return c.status === 204
         ? new HttpResponse(null, { status: 204, headers })
         : HttpResponse.json(body, { status: c.status, headers });

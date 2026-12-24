@@ -711,45 +711,6 @@
     }
   },
   {
-    "operationId": "prepareContext",
-    "method": "POST",
-    "path": "/learning-contexts",
-    "declaredStatuses": [
-      "201",
-      "401",
-      "403",
-      "404",
-      "409",
-      "422",
-      "200",
-      "400",
-      "503",
-      "413",
-      "500"
-    ],
-    "status": 201,
-    "body": {
-      "contextId": "a4da6f23-3d2d-5148-8c40-7a0787a3bb9b",
-      "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
-      "studentId": "b6982d87-3191-5d32-94b9-6c8733e1955e",
-      "planRevisionId": "3cd2bdf3-207f-50e2-b0a6-4fa11851d517",
-      "profileVersion": 1,
-      "status": "PREPARED",
-      "bundleDigest": "a9d8b05be219c0e7e43793903fb77db93dff70bafedee9940f62a98af269f410",
-      "createdAt": "2026-10-14T23:59:00.000Z",
-      "activatedAt": null,
-      "closedAt": null
-    },
-    "headers": {},
-    "request": {
-      "contextId": "a4da6f23-3d2d-5148-8c40-7a0787a3bb9b",
-      "studentId": "b6982d87-3191-5d32-94b9-6c8733e1955e",
-      "planRevisionId": "3cd2bdf3-207f-50e2-b0a6-4fa11851d517",
-      "expectedProfileVersion": 1,
-      "deviceId": "3aab3601-e82c-5665-b52e-f6c08b75ebcd"
-    }
-  },
-  {
     "operationId": "readContext",
     "method": "GET",
     "path": "/learning-contexts/{contextId}",
@@ -1489,65 +1450,6 @@
         }
       ],
       "bundleDigest": "a9d8b05be219c0e7e43793903fb77db93dff70bafedee9940f62a98af269f410"
-    },
-    "headers": {},
-    "request": null
-  },
-  {
-    "operationId": "activateContext",
-    "method": "POST",
-    "path": "/learning-contexts/{contextId}/activate",
-    "declaredStatuses": [
-      "200",
-      "401",
-      "403",
-      "404",
-      "409",
-      "422",
-      "400",
-      "503",
-      "413",
-      "500"
-    ],
-    "status": 200,
-    "body": {
-      "contextId": "a4da6f23-3d2d-5148-8c40-7a0787a3bb9b",
-      "mode": "LEARNER",
-      "activatedAt": "2026-10-14T23:59:30.000Z",
-      "replayed": false
-    },
-    "headers": {},
-    "request": {
-      "bundleDigest": "a9d8b05be219c0e7e43793903fb77db93dff70bafedee9940f62a98af269f410"
-    }
-  },
-  {
-    "operationId": "closeContext",
-    "method": "POST",
-    "path": "/learning-contexts/{contextId}/close",
-    "declaredStatuses": [
-      "200",
-      "401",
-      "403",
-      "404",
-      "400",
-      "503",
-      "413",
-      "422",
-      "500"
-    ],
-    "status": 200,
-    "body": {
-      "contextId": "a4da6f23-3d2d-5148-8c40-7a0787a3bb9b",
-      "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
-      "studentId": "b6982d87-3191-5d32-94b9-6c8733e1955e",
-      "planRevisionId": "3cd2bdf3-207f-50e2-b0a6-4fa11851d517",
-      "profileVersion": 1,
-      "status": "CLOSED",
-      "bundleDigest": "a9d8b05be219c0e7e43793903fb77db93dff70bafedee9940f62a98af269f410",
-      "createdAt": "2026-10-14T23:59:00.000Z",
-      "activatedAt": "2026-10-14T23:59:30.000Z",
-      "closedAt": "2026-10-15T00:00:10.000Z"
     },
     "headers": {},
     "request": null
@@ -2750,29 +2652,937 @@
     "request": null
   },
   {
-    "operationId": "createContextTeacherSession",
+    "operationId": "issuePairingToken",
     "method": "POST",
-    "path": "/learning-contexts/{contextId}/teacher-session",
+    "path": "/classroom/pairing-tokens",
     "declaredStatuses": [
-      "200",
+      "201",
+      "400",
       "401",
       "403",
-      "429",
-      "400",
-      "503",
+      "409",
       "413",
       "422",
       "500",
-      "404"
+      "503"
+    ],
+    "status": 201,
+    "body": {
+      "tokenId": "22222222-3333-4444-8555-666666666666",
+      "token": "kiosk_pair_token_example_0123456789abcdef",
+      "shortCode": "K7M-4PX",
+      "pairUrlPath": "/pair?code=kiosk_pair_token_example_0123456789abcdef",
+      "suggestedLabel": "Tablet 1",
+      "expiresAt": "2099-01-01T00:10:00Z"
+    },
+    "headers": {},
+    "request": {
+      "suggestedLabel": "Tablet 1"
+    }
+  },
+  {
+    "operationId": "revokePairingToken",
+    "method": "DELETE",
+    "path": "/classroom/pairing-tokens/{tokenId}",
+    "declaredStatuses": [
+      "204",
+      "400",
+      "401",
+      "403",
+      "404",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 204,
+    "body": null,
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "listClassroomDevices",
+    "method": "GET",
+    "path": "/classroom/devices",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "500",
+      "503"
     ],
     "status": 200,
     "body": {
-      "mode": "TEACHER",
-      "teacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
-      "username": "demo-a",
-      "displayName": "Teacher Demo A",
-      "expiresAt": "2099-01-01T00:00:00Z"
+      "devices": [
+        {
+          "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+          "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+          "deviceId": "99999999-8888-4777-8666-555555555555",
+          "label": "Tablet 1",
+          "status": "PAIRED",
+          "online": true,
+          "pairedAt": "2026-12-08T01:00:00Z",
+          "lastSeenAt": "2026-12-08T01:00:00Z",
+          "releaseRequestedAt": null,
+          "version": 1,
+          "currentStudent": {
+            "id": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+            "alias": "Demo 01",
+            "avatarKey": "AVATAR_1",
+            "language": "en"
+          },
+          "currentContext": {
+            "contextId": "44444444-5555-4666-8777-888888888888",
+            "status": "ACTIVE",
+            "bundleDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "plannedActivityCount": 1,
+            "createdAt": "2026-12-08T01:00:00Z",
+            "activatedAt": "2026-12-08T01:00:00Z"
+          },
+          "liveState": {
+            "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+            "screen": "ATTEMPT",
+            "contextId": "44444444-5555-4666-8777-888888888888",
+            "activityId": "object-recognition",
+            "activityVersion": 1,
+            "attemptId": "66666666-7777-4888-8999-000000000000",
+            "itemIndex": 0,
+            "itemCount": 5,
+            "displaySeed": "44444444-5555-4666-8777-888888888888:object-recognition",
+            "stage": {
+              "selectedChoiceId": "c1",
+              "orderedChoiceIds": [],
+              "helpStep": 0,
+              "hinted": false,
+              "demonstrated": false,
+              "terminal": false,
+              "feedbackKind": "NONE",
+              "blockReason": "NONE",
+              "soundEnabled": false,
+              "paused": false
+            },
+            "planActivityStates": {
+              "object-recognition": "IN_PROGRESS"
+            },
+            "resultSummary": null,
+            "lastInteractionAt": "2026-12-08T01:00:00Z",
+            "updatedAt": "2026-12-08T01:00:00Z"
+          },
+          "openHelpRequest": null
+        }
+      ],
+      "maxPairedDevices": 10,
+      "serverTime": "2026-12-08T01:00:00Z"
     },
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "renameClassroomDevice",
+    "method": "PATCH",
+    "path": "/classroom/devices/{classroomDeviceId}",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "412",
+      "413",
+      "422",
+      "428",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+      "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+      "deviceId": "99999999-8888-4777-8666-555555555555",
+      "label": "Tablet 1",
+      "status": "PAIRED",
+      "online": true,
+      "pairedAt": "2026-12-08T01:00:00Z",
+      "lastSeenAt": "2026-12-08T01:00:00Z",
+      "releaseRequestedAt": null,
+      "version": 1,
+      "currentStudent": {
+        "id": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+        "alias": "Demo 01",
+        "avatarKey": "AVATAR_1",
+        "language": "en"
+      },
+      "currentContext": {
+        "contextId": "44444444-5555-4666-8777-888888888888",
+        "status": "ACTIVE",
+        "bundleDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "plannedActivityCount": 1,
+        "createdAt": "2026-12-08T01:00:00Z",
+        "activatedAt": "2026-12-08T01:00:00Z"
+      },
+      "liveState": {
+        "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+        "screen": "ATTEMPT",
+        "contextId": "44444444-5555-4666-8777-888888888888",
+        "activityId": "object-recognition",
+        "activityVersion": 1,
+        "attemptId": "66666666-7777-4888-8999-000000000000",
+        "itemIndex": 0,
+        "itemCount": 5,
+        "displaySeed": "44444444-5555-4666-8777-888888888888:object-recognition",
+        "stage": {
+          "selectedChoiceId": "c1",
+          "orderedChoiceIds": [],
+          "helpStep": 0,
+          "hinted": false,
+          "demonstrated": false,
+          "terminal": false,
+          "feedbackKind": "NONE",
+          "blockReason": "NONE",
+          "soundEnabled": false,
+          "paused": false
+        },
+        "planActivityStates": {
+          "object-recognition": "IN_PROGRESS"
+        },
+        "resultSummary": null,
+        "lastInteractionAt": "2026-12-08T01:00:00Z",
+        "updatedAt": "2026-12-08T01:00:00Z"
+      },
+      "openHelpRequest": null
+    },
+    "headers": {
+      "ETag": "\"2\""
+    },
+    "request": {
+      "label": "Tablet 1"
+    }
+  },
+  {
+    "operationId": "unpairClassroomDevice",
+    "method": "DELETE",
+    "path": "/classroom/devices/{classroomDeviceId}",
+    "declaredStatuses": [
+      "204",
+      "400",
+      "401",
+      "403",
+      "404",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 204,
+    "body": null,
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "assignStudentToDevice",
+    "method": "POST",
+    "path": "/classroom/devices/{classroomDeviceId}/assign",
+    "declaredStatuses": [
+      "201",
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "409",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 201,
+    "body": {
+      "device": {
+        "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+        "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+        "deviceId": "99999999-8888-4777-8666-555555555555",
+        "label": "Tablet 1",
+        "status": "PAIRED",
+        "online": true,
+        "pairedAt": "2026-12-08T01:00:00Z",
+        "lastSeenAt": "2026-12-08T01:00:00Z",
+        "releaseRequestedAt": null,
+        "version": 1,
+        "currentStudent": {
+          "id": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+          "alias": "Demo 01",
+          "avatarKey": "AVATAR_1",
+          "language": "en"
+        },
+        "currentContext": {
+          "contextId": "44444444-5555-4666-8777-888888888888",
+          "status": "ACTIVE",
+          "bundleDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "plannedActivityCount": 1,
+          "createdAt": "2026-12-08T01:00:00Z",
+          "activatedAt": "2026-12-08T01:00:00Z"
+        },
+        "liveState": {
+          "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+          "screen": "ATTEMPT",
+          "contextId": "44444444-5555-4666-8777-888888888888",
+          "activityId": "object-recognition",
+          "activityVersion": 1,
+          "attemptId": "66666666-7777-4888-8999-000000000000",
+          "itemIndex": 0,
+          "itemCount": 5,
+          "displaySeed": "44444444-5555-4666-8777-888888888888:object-recognition",
+          "stage": {
+            "selectedChoiceId": "c1",
+            "orderedChoiceIds": [],
+            "helpStep": 0,
+            "hinted": false,
+            "demonstrated": false,
+            "terminal": false,
+            "feedbackKind": "NONE",
+            "blockReason": "NONE",
+            "soundEnabled": false,
+            "paused": false
+          },
+          "planActivityStates": {
+            "object-recognition": "IN_PROGRESS"
+          },
+          "resultSummary": null,
+          "lastInteractionAt": "2026-12-08T01:00:00Z",
+          "updatedAt": "2026-12-08T01:00:00Z"
+        },
+        "openHelpRequest": null
+      },
+      "context": {
+        "contextId": "44444444-5555-4666-8777-888888888888",
+        "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+        "studentId": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+        "planRevisionId": "55555555-6666-4777-8888-999999999999",
+        "profileVersion": 1,
+        "status": "PREPARED",
+        "bundleDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "createdAt": "2026-12-08T01:00:00Z",
+        "activatedAt": null,
+        "closedAt": null
+      },
+      "replayed": false
+    },
+    "headers": {},
+    "request": {
+      "studentId": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+      "contextId": "44444444-5555-4666-8777-888888888888"
+    }
+  },
+  {
+    "operationId": "cancelDeviceAssignment",
+    "method": "POST",
+    "path": "/classroom/devices/{classroomDeviceId}/cancel-assign",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "409",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+      "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+      "deviceId": "99999999-8888-4777-8666-555555555555",
+      "label": "Tablet 1",
+      "status": "PAIRED",
+      "online": true,
+      "pairedAt": "2026-12-08T01:00:00Z",
+      "lastSeenAt": "2026-12-08T01:00:00Z",
+      "releaseRequestedAt": null,
+      "version": 1,
+      "currentStudent": {
+        "id": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+        "alias": "Demo 01",
+        "avatarKey": "AVATAR_1",
+        "language": "en"
+      },
+      "currentContext": {
+        "contextId": "44444444-5555-4666-8777-888888888888",
+        "status": "ACTIVE",
+        "bundleDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "plannedActivityCount": 1,
+        "createdAt": "2026-12-08T01:00:00Z",
+        "activatedAt": "2026-12-08T01:00:00Z"
+      },
+      "liveState": {
+        "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+        "screen": "ATTEMPT",
+        "contextId": "44444444-5555-4666-8777-888888888888",
+        "activityId": "object-recognition",
+        "activityVersion": 1,
+        "attemptId": "66666666-7777-4888-8999-000000000000",
+        "itemIndex": 0,
+        "itemCount": 5,
+        "displaySeed": "44444444-5555-4666-8777-888888888888:object-recognition",
+        "stage": {
+          "selectedChoiceId": "c1",
+          "orderedChoiceIds": [],
+          "helpStep": 0,
+          "hinted": false,
+          "demonstrated": false,
+          "terminal": false,
+          "feedbackKind": "NONE",
+          "blockReason": "NONE",
+          "soundEnabled": false,
+          "paused": false
+        },
+        "planActivityStates": {
+          "object-recognition": "IN_PROGRESS"
+        },
+        "resultSummary": null,
+        "lastInteractionAt": "2026-12-08T01:00:00Z",
+        "updatedAt": "2026-12-08T01:00:00Z"
+      },
+      "openHelpRequest": null
+    },
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "releaseClassroomDevice",
+    "method": "POST",
+    "path": "/classroom/devices/{classroomDeviceId}/release",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+      "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+      "deviceId": "99999999-8888-4777-8666-555555555555",
+      "label": "Tablet 1",
+      "status": "PAIRED",
+      "online": true,
+      "pairedAt": "2026-12-08T01:00:00Z",
+      "lastSeenAt": "2026-12-08T01:00:00Z",
+      "releaseRequestedAt": null,
+      "version": 1,
+      "currentStudent": {
+        "id": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+        "alias": "Demo 01",
+        "avatarKey": "AVATAR_1",
+        "language": "en"
+      },
+      "currentContext": {
+        "contextId": "44444444-5555-4666-8777-888888888888",
+        "status": "ACTIVE",
+        "bundleDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "plannedActivityCount": 1,
+        "createdAt": "2026-12-08T01:00:00Z",
+        "activatedAt": "2026-12-08T01:00:00Z"
+      },
+      "liveState": {
+        "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+        "screen": "ATTEMPT",
+        "contextId": "44444444-5555-4666-8777-888888888888",
+        "activityId": "object-recognition",
+        "activityVersion": 1,
+        "attemptId": "66666666-7777-4888-8999-000000000000",
+        "itemIndex": 0,
+        "itemCount": 5,
+        "displaySeed": "44444444-5555-4666-8777-888888888888:object-recognition",
+        "stage": {
+          "selectedChoiceId": "c1",
+          "orderedChoiceIds": [],
+          "helpStep": 0,
+          "hinted": false,
+          "demonstrated": false,
+          "terminal": false,
+          "feedbackKind": "NONE",
+          "blockReason": "NONE",
+          "soundEnabled": false,
+          "paused": false
+        },
+        "planActivityStates": {
+          "object-recognition": "IN_PROGRESS"
+        },
+        "resultSummary": null,
+        "lastInteractionAt": "2026-12-08T01:00:00Z",
+        "updatedAt": "2026-12-08T01:00:00Z"
+      },
+      "openHelpRequest": null
+    },
+    "headers": {},
+    "request": {
+      "force": false
+    }
+  },
+  {
+    "operationId": "readDeviceObservationSnapshot",
+    "method": "GET",
+    "path": "/classroom/devices/{classroomDeviceId}/snapshot",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "device": {
+        "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+        "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+        "deviceId": "99999999-8888-4777-8666-555555555555",
+        "label": "Tablet 1",
+        "status": "PAIRED",
+        "online": true,
+        "pairedAt": "2026-12-08T01:00:00Z",
+        "lastSeenAt": "2026-12-08T01:00:00Z",
+        "releaseRequestedAt": null,
+        "version": 1,
+        "currentStudent": {
+          "id": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+          "alias": "Demo 01",
+          "avatarKey": "AVATAR_1",
+          "language": "en"
+        },
+        "currentContext": {
+          "contextId": "44444444-5555-4666-8777-888888888888",
+          "status": "ACTIVE",
+          "bundleDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "plannedActivityCount": 1,
+          "createdAt": "2026-12-08T01:00:00Z",
+          "activatedAt": "2026-12-08T01:00:00Z"
+        },
+        "liveState": {
+          "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+          "screen": "ATTEMPT",
+          "contextId": "44444444-5555-4666-8777-888888888888",
+          "activityId": "object-recognition",
+          "activityVersion": 1,
+          "attemptId": "66666666-7777-4888-8999-000000000000",
+          "itemIndex": 0,
+          "itemCount": 5,
+          "displaySeed": "44444444-5555-4666-8777-888888888888:object-recognition",
+          "stage": {
+            "selectedChoiceId": "c1",
+            "orderedChoiceIds": [],
+            "helpStep": 0,
+            "hinted": false,
+            "demonstrated": false,
+            "terminal": false,
+            "feedbackKind": "NONE",
+            "blockReason": "NONE",
+            "soundEnabled": false,
+            "paused": false
+          },
+          "planActivityStates": {
+            "object-recognition": "IN_PROGRESS"
+          },
+          "resultSummary": null,
+          "lastInteractionAt": "2026-12-08T01:00:00Z",
+          "updatedAt": "2026-12-08T01:00:00Z"
+        },
+        "openHelpRequest": null
+      },
+      "liveState": {
+        "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+        "screen": "ATTEMPT",
+        "contextId": "44444444-5555-4666-8777-888888888888",
+        "activityId": "object-recognition",
+        "activityVersion": 1,
+        "attemptId": "66666666-7777-4888-8999-000000000000",
+        "itemIndex": 0,
+        "itemCount": 5,
+        "displaySeed": "44444444-5555-4666-8777-888888888888:object-recognition",
+        "stage": {
+          "selectedChoiceId": "c1",
+          "orderedChoiceIds": [],
+          "helpStep": 0,
+          "hinted": false,
+          "demonstrated": false,
+          "terminal": false,
+          "feedbackKind": "NONE",
+          "blockReason": "NONE",
+          "soundEnabled": false,
+          "paused": false
+        },
+        "planActivityStates": {
+          "object-recognition": "IN_PROGRESS"
+        },
+        "resultSummary": null,
+        "lastInteractionAt": "2026-12-08T01:00:00Z",
+        "updatedAt": "2026-12-08T01:00:00Z"
+      },
+      "openHelpRequest": null,
+      "bundle": null,
+      "serverTime": "2026-12-08T01:00:00Z"
+    },
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "acknowledgeHelpRequest",
+    "method": "POST",
+    "path": "/classroom/help-requests/{helpRequestId}/acknowledge",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "409",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "helpRequestId": "33333333-4444-4555-8666-777777777777",
+      "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+      "deviceLabel": "Tablet 1",
+      "contextId": "44444444-5555-4666-8777-888888888888",
+      "studentId": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+      "studentAlias": "Demo 01",
+      "status": "ACKNOWLEDGED",
+      "reason": "learner_button",
+      "requestedAt": "2026-12-08T01:00:00Z",
+      "acknowledgedAt": "2026-12-08T01:00:00Z",
+      "resolvedAt": null
+    },
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "resolveHelpRequest",
+    "method": "POST",
+    "path": "/classroom/help-requests/{helpRequestId}/resolve",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "helpRequestId": "33333333-4444-4555-8666-777777777777",
+      "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+      "deviceLabel": "Tablet 1",
+      "contextId": "44444444-5555-4666-8777-888888888888",
+      "studentId": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+      "studentAlias": "Demo 01",
+      "status": "RESOLVED",
+      "reason": "learner_button",
+      "requestedAt": "2026-12-08T01:00:00Z",
+      "acknowledgedAt": null,
+      "resolvedAt": "2026-12-08T01:00:00Z"
+    },
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "streamClassroomEvents",
+    "method": "GET",
+    "path": "/classroom/events",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "429",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": "event: connected\ndata: {\"eventType\":\"connected\",\"occurredAt\":\"2026-12-08T01:00:00Z\"}\n\n",
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "pairKioskDevice",
+    "method": "POST",
+    "path": "/kiosk/pair",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "409",
+      "413",
+      "422",
+      "429",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "mode": "KIOSK",
+      "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+      "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+      "deviceId": "99999999-8888-4777-8666-555555555555",
+      "deviceLabel": "Tablet 1",
+      "contextId": null,
+      "expiresAt": "2099-01-01T12:00:00Z"
+    },
+    "headers": {},
+    "request": {
+      "code": "K7M-4PX",
+      "deviceId": "99999999-8888-4777-8666-555555555555",
+      "label": "Tablet 1"
+    }
+  },
+  {
+    "operationId": "readKioskState",
+    "method": "GET",
+    "path": "/kiosk/state",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+      "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+      "deviceId": "99999999-8888-4777-8666-555555555555",
+      "deviceLabel": "Tablet 1",
+      "contextId": null,
+      "contextStatus": null,
+      "bundleDigest": null,
+      "studentAlias": null,
+      "releaseRequested": false,
+      "releaseRequestedAt": null,
+      "activeHelpRequest": null,
+      "serverTime": "2026-12-08T01:00:00Z"
+    },
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "activateKioskContext",
+    "method": "POST",
+    "path": "/kiosk/contexts/{contextId}/activate",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "404",
+      "409",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "contextId": "44444444-5555-4666-8777-888888888888",
+      "mode": "KIOSK",
+      "activatedAt": "2026-12-08T01:00:00Z",
+      "replayed": false
+    },
+    "headers": {},
+    "request": {
+      "bundleDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  {
+    "operationId": "updateKioskLiveState",
+    "method": "PUT",
+    "path": "/kiosk/live-state",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "413",
+      "422",
+      "429",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+      "screen": "ATTEMPT",
+      "contextId": "44444444-5555-4666-8777-888888888888",
+      "activityId": "object-recognition",
+      "activityVersion": 1,
+      "attemptId": "66666666-7777-4888-8999-000000000000",
+      "itemIndex": 0,
+      "itemCount": 5,
+      "displaySeed": "44444444-5555-4666-8777-888888888888:object-recognition",
+      "stage": {
+        "selectedChoiceId": "c1",
+        "orderedChoiceIds": [],
+        "helpStep": 0,
+        "hinted": false,
+        "demonstrated": false,
+        "terminal": false,
+        "feedbackKind": "NONE",
+        "blockReason": "NONE",
+        "soundEnabled": false,
+        "paused": false
+      },
+      "planActivityStates": {
+        "object-recognition": "IN_PROGRESS"
+      },
+      "resultSummary": null,
+      "lastInteractionAt": "2026-12-08T01:00:00Z",
+      "updatedAt": "2026-12-08T01:00:00Z"
+    },
+    "headers": {},
+    "request": {
+      "screen": "ATTEMPT",
+      "contextId": "44444444-5555-4666-8777-888888888888",
+      "activityId": "object-recognition",
+      "activityVersion": 1,
+      "attemptId": "66666666-7777-4888-8999-000000000000",
+      "itemIndex": 0,
+      "itemCount": 5,
+      "displaySeed": "44444444-5555-4666-8777-888888888888:object-recognition",
+      "stage": {
+        "selectedChoiceId": "c1",
+        "orderedChoiceIds": [],
+        "helpStep": 0,
+        "hinted": false,
+        "demonstrated": false,
+        "terminal": false,
+        "feedbackKind": "NONE",
+        "blockReason": "NONE",
+        "soundEnabled": false,
+        "paused": false
+      },
+      "planActivityStates": {
+        "object-recognition": "IN_PROGRESS"
+      },
+      "resultSummary": null,
+      "lastInteractionAt": "2026-12-08T01:00:00Z"
+    }
+  },
+  {
+    "operationId": "requestKioskHelp",
+    "method": "POST",
+    "path": "/kiosk/help-request",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "helpRequestId": "33333333-4444-4555-8666-777777777777",
+      "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+      "deviceLabel": "Tablet 1",
+      "contextId": "44444444-5555-4666-8777-888888888888",
+      "studentId": "b6982d87-3191-5d32-94b9-6c8733e1955e",
+      "studentAlias": "Demo 01",
+      "status": "OPEN",
+      "reason": "learner_button",
+      "requestedAt": "2026-12-08T01:00:00Z",
+      "acknowledgedAt": null,
+      "resolvedAt": null
+    },
+    "headers": {},
+    "request": {
+      "reason": "learner_button"
+    }
+  },
+  {
+    "operationId": "cancelKioskHelp",
+    "method": "POST",
+    "path": "/kiosk/help-request/cancel",
+    "declaredStatuses": [
+      "204",
+      "400",
+      "401",
+      "403",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 204,
+    "body": null,
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "acknowledgeKioskRelease",
+    "method": "POST",
+    "path": "/kiosk/release-ack",
+    "declaredStatuses": [
+      "200",
+      "400",
+      "401",
+      "403",
+      "413",
+      "422",
+      "500",
+      "503"
+    ],
+    "status": 200,
+    "body": {
+      "classroomDeviceId": "11111111-2222-4333-8444-555555555555",
+      "ownerTeacherId": "eceefd47-6cdf-5c63-b615-9380a7ac8207",
+      "deviceId": "99999999-8888-4777-8666-555555555555",
+      "deviceLabel": "Tablet 1",
+      "contextId": null,
+      "contextStatus": null,
+      "bundleDigest": null,
+      "studentAlias": null,
+      "releaseRequested": false,
+      "releaseRequestedAt": null,
+      "activeHelpRequest": null,
+      "serverTime": "2026-12-08T01:00:00Z"
+    },
+    "headers": {},
+    "request": null
+  },
+  {
+    "operationId": "unpairKioskSelf",
+    "method": "POST",
+    "path": "/kiosk/unpair-self",
+    "declaredStatuses": [
+      "204",
+      "400",
+      "401",
+      "403",
+      "413",
+      "422",
+      "429",
+      "500",
+      "503"
+    ],
+    "status": 204,
+    "body": null,
     "headers": {},
     "request": {
       "username": "demo-a",
@@ -2780,27 +3590,20 @@
     }
   },
   {
-    "operationId": "resumeContext",
-    "method": "POST",
-    "path": "/learning-contexts/{contextId}/resume",
+    "operationId": "streamKioskEvents",
+    "method": "GET",
+    "path": "/kiosk/events",
     "declaredStatuses": [
       "200",
+      "400",
       "401",
       "403",
-      "404",
-      "400",
-      "503",
-      "413",
-      "422",
+      "429",
       "500",
-      "409"
+      "503"
     ],
     "status": 200,
-    "body": {
-      "mode": "LEARNER",
-      "contextId": "a4da6f23-3d2d-5148-8c40-7a0787a3bb9b",
-      "expiresAt": "2099-01-01T00:00:00Z"
-    },
+    "body": "event: connected\ndata: {\"eventType\":\"connected\",\"occurredAt\":\"2026-12-08T01:00:00Z\"}\n\n",
     "headers": {},
     "request": null
   }
