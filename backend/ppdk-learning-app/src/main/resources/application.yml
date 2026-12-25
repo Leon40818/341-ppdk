@@ -37,6 +37,7 @@ ppdk:
   security:
     registration-key: ${PPDK_REGISTRATION_KEY:}
     registration-key-file: ${PPDK_REGISTRATION_KEY_FILE:}
+    env-file: ${PPDK_ENV_FILE:}
   rate-limit:
     attempt-upload:
       max-requests: 120

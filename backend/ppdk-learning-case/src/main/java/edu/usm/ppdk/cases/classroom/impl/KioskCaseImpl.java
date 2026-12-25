@@ -316,7 +316,7 @@ public final class KioskCaseImpl implements IKioskCase {
                     ? null
                     : contexts.load(lockedDevice.currentContextId(), false).bundle().student().alias();
             sessions.recordSuccessfulRequest(session);
-            if (activeBefore.isEmpty()) {
+            if (activeBefore.isEmpty() || !activeBefore.get().equals(help)) {
                 Instant stamp = now();
                 AfterCommitEvents.runAfterCommit(() -> realtime.publish(ClassroomRealtimeMessageVO.toTeacher(
                         lockedDevice.ownerTeacherId(), "help_requested", lockedDevice.id(), help.contextId(), help.id(), null, stamp)));
@@ -329,12 +329,12 @@ public final class KioskCaseImpl implements IKioskCase {
         transactions.execute(() -> {
             var session = requireKiosk(caller, true);
             var lockedDevice = classroom.requirePairedKioskDevice(session.kioskDeviceId(), true);
-            var resolved = classroom.resolveActiveHelpRequestOnDevice(lockedDevice.id());
+            var resumed = classroom.markActiveHelpRequestStudentResumed(lockedDevice.id());
             classroom.touchDeviceLastSeen(lockedDevice);
             sessions.recordSuccessfulRequest(session);
             Instant stamp = now();
-            resolved.ifPresent(h -> AfterCommitEvents.runAfterCommit(() -> realtime.publish(
-                    ClassroomRealtimeMessageVO.toTeacher(lockedDevice.ownerTeacherId(), "help_resolved",
+            resumed.ifPresent(h -> AfterCommitEvents.runAfterCommit(() -> realtime.publish(
+                    ClassroomRealtimeMessageVO.toTeacher(lockedDevice.ownerTeacherId(), "help_updated",
                             lockedDevice.id(), h.contextId(), h.id(), null, stamp))));
             return null;
         });

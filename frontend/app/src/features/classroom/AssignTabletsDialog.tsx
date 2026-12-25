@@ -322,39 +322,17 @@ export function AssignTabletsDialog({
       busy={sending}
       onClose={onClose}
     >
-      <div className="stack">
-        <p className="muted">
-          Pair each student with an available Standby tablet. Each tablet downloads its activities
-          automatically and opens the student’s learning plan with no password required.
-        </p>
+      <div className="classroom-dispatch-form">
+        <div className="classroom-dispatch-body stack">
+          <p className="muted">
+            Pair each student with an available Standby tablet. Each tablet downloads its activities
+            automatically and opens the student’s learning plan with no password required.
+          </p>
 
-        {devices.length === 0 && (
-          <Notice
-            title="No tablets are paired yet"
-            tone="info"
-            action={
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  onClose();
-                  navigate('/teacher/classroom');
-                }}
-              >
-                Open Classroom to pair tablets
-              </Button>
-            }
-          >
-            Open Classroom and tap <strong>Pair a tablet</strong> to scan a QR code or enter a
-            6-character short code on your student tablets.
-          </Notice>
-        )}
-
-        {devices.length > 0 &&
-          standbyDevices.length === 0 &&
-          !rows.some((r) => r.state === 'dispatched') && (
+          {devices.length === 0 && (
             <Notice
-              title="All paired tablets are currently assigned"
-              tone="warning"
+              title="No tablets are paired yet"
+              tone="info"
               action={
                 <Button
                   variant="secondary"
@@ -363,153 +341,179 @@ export function AssignTabletsDialog({
                     navigate('/teacher/classroom');
                   }}
                 >
-                  Manage tablets in Classroom
+                  Open Classroom to pair tablets
                 </Button>
               }
             >
-              End &amp; release a finished tablet or pair another tablet (up to 10) in Classroom.
+              Open Classroom and tap <strong>Pair a tablet</strong> to scan a QR code or enter a
+              6-character short code on your student tablets.
             </Notice>
           )}
 
-        <ul className="classroom-dispatch-list" role="list">
-          {rows.map((row) => {
-            const emptyPlan = !row.loadingPlan && row.plan && row.plan.entries.length === 0;
-            const dispatchedStatus =
-              row.state === 'dispatched' ? liveBadgeForDispatched(row.selectedDeviceId) : undefined;
-            const selectId = `assign-device-${row.student.id}`;
+          {devices.length > 0 &&
+            standbyDevices.length === 0 &&
+            !rows.some((r) => r.state === 'dispatched') && (
+              <Notice
+                title="All paired tablets are currently assigned"
+                tone="warning"
+                action={
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      onClose();
+                      navigate('/teacher/classroom');
+                    }}
+                  >
+                    Manage tablets in Classroom
+                  </Button>
+                }
+              >
+                End &amp; release a finished tablet or pair another tablet (up to 10) in Classroom.
+              </Notice>
+            )}
 
-            return (
-              <li className="classroom-dispatch-row" key={row.student.id}>
-                <div className="classroom-dispatch-student">
-                  <Avatar avatarKey={row.student.avatarKey} />
-                  <div>
-                    <div className="activity-row-heading">
-                      <strong>{row.student.alias}</strong>
-                      <span className="badge locale-badge">
-                        {localeBadge(row.student.settings.language)}
-                      </span>
-                    </div>
-                    <p className="muted">
-                      {row.loadingPlan
-                        ? 'Checking saved activities…'
-                        : `${row.plan?.entries.length ?? 0} ${
-                            (row.plan?.entries.length ?? 0) === 1 ? 'activity' : 'activities'
-                          } saved`}
-                    </p>
-                  </div>
-                </div>
+          <ul className="classroom-dispatch-list" role="list">
+            {rows.map((row) => {
+              const emptyPlan = !row.loadingPlan && row.plan && row.plan.entries.length === 0;
+              const dispatchedStatus =
+                row.state === 'dispatched'
+                  ? liveBadgeForDispatched(row.selectedDeviceId)
+                  : undefined;
+              const selectId = `assign-device-${row.student.id}`;
 
-                <div className="classroom-dispatch-target">
-                  {dispatchedStatus ? (
-                    <span
-                      className={`badge ${
-                        dispatchedStatus.ready ? 'classroom-pill--ok' : 'classroom-pill--info'
-                      }`}
-                      role="status"
-                    >
-                      {dispatchedStatus.label}
-                    </span>
-                  ) : (
-                    <>
-                      <label className="sr-only" htmlFor={selectId}>
-                        {`Select tablet for ${row.student.alias}`}
-                      </label>
-                      <select
-                        id={selectId}
-                        aria-label={`Tablet for ${row.student.alias}`}
-                        disabled={
-                          sending ||
-                          row.loadingPlan ||
-                          Boolean(emptyPlan) ||
-                          standbyDevices.length === 0
-                        }
-                        value={row.selectedDeviceId}
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          updateRow(row.student.id, {
-                            selectedDeviceId: value,
-                            state: 'idle',
-                            message: undefined,
-                          });
-                        }}
-                      >
-                        <option value="">
-                          {emptyPlan ? 'Arrange activities first' : 'Do not assign yet'}
-                        </option>
-                        {standbyDevices.map((device) => {
-                          const usedElsewhere =
-                            chosenDeviceIds.has(device.classroomDeviceId) &&
-                            row.selectedDeviceId !== device.classroomDeviceId;
-                          return (
-                            <option
-                              key={device.classroomDeviceId}
-                              value={device.classroomDeviceId}
-                              disabled={usedElsewhere}
-                            >
-                              {device.label}{' '}
-                              {device.online ? '(Standby · Online)' : '(Standby · Offline)'}
-                              {usedElsewhere ? ' — selected above' : ''}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </>
-                  )}
-                </div>
-
-                {row.message &&
-                  row.state !== 'dispatched' &&
-                  (() => {
-                    let noticeTitle = 'Could not assign';
-                    if (row.state === 'conflict') {
-                      noticeTitle = `Already active${row.activeDeviceLabel ? ` on ${row.activeDeviceLabel}` : ''}`;
-                    } else if (emptyPlan) {
-                      noticeTitle = 'Empty learning plan';
-                    }
-
-                    let noticeAction: React.ReactNode = undefined;
-                    if (row.state === 'conflict') {
-                      noticeAction = (
-                        <Button
-                          variant="secondary"
-                          disabled={sending}
-                          onClick={() => void releaseConflictingAndRetry(row)}
-                        >
-                          {row.activeDeviceLabel
-                            ? `Release ${row.activeDeviceLabel} & send`
-                            : 'Open Classroom'}
-                        </Button>
-                      );
-                    } else if (emptyPlan) {
-                      noticeAction = (
-                        <a
-                          className="button secondary"
-                          href={`/teacher/students/${encodeURIComponent(row.student.id)}/plan`}
-                        >
-                          Edit activities
-                        </a>
-                      );
-                    }
-
-                    return (
-                      <div className="classroom-dispatch-feedback">
-                        <Notice
-                          title={noticeTitle}
-                          tone="warning"
-                          live="alert"
-                          action={noticeAction}
-                        >
-                          {row.message}
-                        </Notice>
+              return (
+                <li className="classroom-dispatch-row" key={row.student.id}>
+                  <div className="classroom-dispatch-student">
+                    <Avatar avatarKey={row.student.avatarKey} />
+                    <div>
+                      <div className="activity-row-heading">
+                        <strong>{row.student.alias}</strong>
+                        <span className="badge locale-badge">
+                          {localeBadge(row.student.settings.language)}
+                        </span>
                       </div>
-                    );
-                  })()}
-              </li>
-            );
-          })}
-        </ul>
+                      <p className="muted">
+                        {row.loadingPlan
+                          ? 'Checking saved activities…'
+                          : `${row.plan?.entries.length ?? 0} ${
+                              (row.plan?.entries.length ?? 0) === 1 ? 'activity' : 'activities'
+                            } saved`}
+                      </p>
+                    </div>
+                  </div>
 
-        <div className="actions between">
+                  <div className="classroom-dispatch-target">
+                    {dispatchedStatus ? (
+                      <span
+                        className={`badge ${
+                          dispatchedStatus.ready ? 'classroom-pill--ok' : 'classroom-pill--info'
+                        }`}
+                        role="status"
+                      >
+                        {dispatchedStatus.label}
+                      </span>
+                    ) : (
+                      <>
+                        <label className="sr-only" htmlFor={selectId}>
+                          {`Select tablet for ${row.student.alias}`}
+                        </label>
+                        <select
+                          id={selectId}
+                          aria-label={`Tablet for ${row.student.alias}`}
+                          disabled={
+                            sending ||
+                            row.loadingPlan ||
+                            Boolean(emptyPlan) ||
+                            standbyDevices.length === 0
+                          }
+                          value={row.selectedDeviceId}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            updateRow(row.student.id, {
+                              selectedDeviceId: value,
+                              state: 'idle',
+                              message: undefined,
+                            });
+                          }}
+                        >
+                          <option value="">
+                            {emptyPlan ? 'Arrange activities first' : 'Do not assign yet'}
+                          </option>
+                          {standbyDevices.map((device) => {
+                            const usedElsewhere =
+                              chosenDeviceIds.has(device.classroomDeviceId) &&
+                              row.selectedDeviceId !== device.classroomDeviceId;
+                            return (
+                              <option
+                                key={device.classroomDeviceId}
+                                value={device.classroomDeviceId}
+                                disabled={usedElsewhere}
+                              >
+                                {device.label}{' '}
+                                {device.online ? '(Standby · Online)' : '(Standby · Offline)'}
+                                {usedElsewhere ? ' — selected above' : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </>
+                    )}
+                  </div>
+
+                  {row.message &&
+                    row.state !== 'dispatched' &&
+                    (() => {
+                      let noticeTitle = 'Could not assign';
+                      if (row.state === 'conflict') {
+                        noticeTitle = `Already active${row.activeDeviceLabel ? ` on ${row.activeDeviceLabel}` : ''}`;
+                      } else if (emptyPlan) {
+                        noticeTitle = 'Empty learning plan';
+                      }
+
+                      let noticeAction: React.ReactNode = undefined;
+                      if (row.state === 'conflict') {
+                        noticeAction = (
+                          <Button
+                            variant="secondary"
+                            disabled={sending}
+                            onClick={() => void releaseConflictingAndRetry(row)}
+                          >
+                            {row.activeDeviceLabel
+                              ? `Release ${row.activeDeviceLabel} & send`
+                              : 'Open Classroom'}
+                          </Button>
+                        );
+                      } else if (emptyPlan) {
+                        noticeAction = (
+                          <a
+                            className="button secondary"
+                            href={`/teacher/students/${encodeURIComponent(row.student.id)}/plan`}
+                          >
+                            Edit activities
+                          </a>
+                        );
+                      }
+
+                      return (
+                        <div className="classroom-dispatch-feedback">
+                          <Notice
+                            title={noticeTitle}
+                            tone="warning"
+                            live="alert"
+                            action={noticeAction}
+                          >
+                            {row.message}
+                          </Notice>
+                        </div>
+                      );
+                    })()}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+
+        <div className="classroom-dispatch-footer actions between">
           <Button data-safe variant="secondary" disabled={sending} onClick={onClose}>
             {allDispatched ? 'Done' : 'Close'}
           </Button>

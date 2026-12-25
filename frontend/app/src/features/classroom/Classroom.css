@@ -17,21 +17,102 @@
   line-height: 1;
 }
 
-.classroom-help-strip {
-  background: var(--warning-surface);
-  color: var(--text);
-  border-bottom: 2px solid var(--warning);
+/* 5-Color WCAG 2.1 AAA Semantic Alert & Monitor Channels
+ * Universal traffic-light & classroom semantics:
+ * - STOP  (Session stopped / halted)       -> Brick Red (Critical interruption)
+ * - HELP  (Ask teacher / hand raised)      -> Warm Amber-Orange (Active friendly attention)
+ * - IDLE  (Passive inactivity watch)       -> Soft Honey-Ochre (Low-key check-in, dashed)
+ * - ACK   (Teacher coming / Resumed)       -> Calm Slate Blue (Handled / informational)
+ * - DONE  (All planned activities done)    -> Forest Sage Green (Success / completed)
+ */
+:root {
+  --classroom-stop-bg: #fdf1f0;
+  --classroom-stop-accent: #b91c1c;
+  --classroom-stop-text: #7f1d1d;
+  --classroom-help-bg: #fff3e3;
+  --classroom-help-accent: #d95f02;
+  --classroom-help-text: #843900;
+  --classroom-idle-bg: #fcf8e3;
+  --classroom-idle-accent: #a67c00;
+  --classroom-idle-text: #5e4600;
+  --classroom-ack-bg: #eaf2f8;
+  --classroom-ack-accent: #2b628f;
+  --classroom-ack-text: #1d4669;
+  --classroom-done-bg: #edf5ea;
+  --classroom-done-accent: #2f6b3b;
+  --classroom-done-text: #214227;
+}
+
+@keyframes classroom-help-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.82);
+  }
+}
+
+.classroom-channel-icon {
+  display: inline-block;
+  flex: none;
+}
+
+.classroom-pulse-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: currentColor;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .classroom-pulse-dot {
+    animation: classroom-help-pulse 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+}
+
+.classroom-help-strip,
+.classroom-help-dock {
+  background: var(--classroom-help-bg);
+  color: var(--classroom-help-text);
+  border-bottom: 2px solid var(--classroom-help-accent);
+  border-inline-start: 4px solid var(--classroom-help-accent);
   padding: var(--space-8) var(--page-gutter);
 }
 
+.classroom-help-dock.is-stop {
+  background: var(--classroom-stop-bg);
+  color: var(--classroom-stop-text);
+  border-bottom-color: var(--classroom-stop-accent);
+  border-inline-start-color: var(--classroom-stop-accent);
+}
+
+.classroom-help-dock.is-ack,
 .classroom-help-strip.is-acknowledged {
-  background: var(--info-surface);
-  border-bottom-color: var(--info);
+  background: var(--classroom-ack-bg);
+  color: var(--classroom-ack-text);
+  border-bottom-color: var(--classroom-ack-accent);
+  border-inline-start-color: var(--classroom-ack-accent);
+}
+
+.classroom-help-dock.is-done {
+  background: var(--classroom-done-bg);
+  color: var(--classroom-done-text);
+  border-bottom-color: var(--classroom-done-accent);
+  border-inline-start-color: var(--classroom-done-accent);
+}
+
+.classroom-help-strip-inner,
+.classroom-dock-container {
+  max-width: var(--content-max);
+  margin: 0 auto;
 }
 
 .classroom-help-strip-inner {
-  max-width: var(--content-max);
-  margin: 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -44,6 +125,24 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
+  min-width: 0;
+}
+
+.classroom-help-strip-text strong {
+  overflow-wrap: anywhere;
+}
+
+.classroom-dock-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.classroom-dock-elapsed {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
 }
 
 .classroom-help-strip-actions {
@@ -51,6 +150,196 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
+}
+
+/* Multi-Student Concurrent Alert Queue Dock (1-10 learners) */
+.classroom-dock-container {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.classroom-dock-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.classroom-dock-counts,
+.classroom-dock-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.classroom-dock-bulk .button {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 0.875rem;
+}
+
+.classroom-dock-chips {
+  list-style: none;
+  margin: 0;
+  padding: 4px 2px;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  gap: var(--space-8);
+}
+
+.classroom-dock-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-inline-start: 4px solid var(--classroom-help-accent);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text);
+  overflow: hidden;
+  max-width: min(100%, 300px);
+}
+
+.classroom-dock-chip.is-help {
+  border-color: color-mix(in oklab, var(--classroom-help-accent) 45%, var(--border));
+  border-inline-start-color: var(--classroom-help-accent);
+  color: var(--classroom-help-text);
+}
+
+.classroom-dock-chip.is-stop {
+  border-color: color-mix(in oklab, var(--classroom-stop-accent) 45%, var(--border));
+  border-inline-start-color: var(--classroom-stop-accent);
+  color: var(--classroom-stop-text);
+}
+
+.classroom-dock-chip.is-ack {
+  border-color: color-mix(in oklab, var(--classroom-ack-accent) 45%, var(--border));
+  border-inline-start-color: var(--classroom-ack-accent);
+  color: var(--classroom-ack-text);
+}
+
+.classroom-dock-chip.is-done {
+  border-color: color-mix(in oklab, var(--classroom-done-accent) 45%, var(--border));
+  border-inline-start-color: var(--classroom-done-accent);
+  color: var(--classroom-done-text);
+}
+
+.classroom-dock-chip-observe,
+.classroom-dock-chip-action {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  min-height: 36px;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.classroom-dock-chip-observe {
+  font-weight: 600;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+.classroom-dock-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.classroom-dock-chip-device {
+  flex: none;
+  font-weight: 500;
+  opacity: 0.78;
+}
+
+.classroom-dock-chip-action {
+  flex: none;
+  border-inline-start: 1px solid var(--border);
+  background: var(--surface);
+  font-weight: 700;
+}
+
+.classroom-dock-chip-observe:focus-visible,
+.classroom-dock-chip-action:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .classroom-dock-chip-observe:hover,
+  .classroom-dock-chip-action:hover:not(:disabled) {
+    background: var(--surface-subtle);
+  }
+}
+
+.classroom-dock-panel {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.classroom-dock-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-inline-start: 4px solid var(--classroom-help-accent);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--classroom-help-text);
+}
+
+.classroom-dock-row.is-stop {
+  border-inline-start-color: var(--classroom-stop-accent);
+  color: var(--classroom-stop-text);
+}
+
+.classroom-dock-row.is-ack {
+  border-inline-start-color: var(--classroom-ack-accent);
+  color: var(--classroom-ack-text);
+}
+
+.classroom-dock-row.is-done {
+  border-inline-start-color: var(--classroom-done-accent);
+  color: var(--classroom-done-text);
+}
+
+.classroom-dock-row-info,
+.classroom-dock-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.classroom-dock-row-info strong {
+  overflow-wrap: anywhere;
+}
+
+.classroom-dock-row-actions .button {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 0.875rem;
 }
 
 .classroom-help-more {
@@ -85,31 +374,27 @@
 }
 
 /* Kiosk Pairing, Standby, Bilingual Ask Teacher & 3s Corner Badge */
-.kiosk-pair-panel {
-  max-width: 580px;
-  margin: var(--space-24) auto;
-  display: grid;
-  gap: var(--space-24);
-}
-
-.kiosk-pair-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-16);
-}
-
-.kiosk-pair-header h1 {
-  margin: 0 0 var(--space-4);
-}
-
-.kiosk-pair-header p {
-  margin: 0;
+.kiosk-pair-notice {
+  margin-top: var(--space-16);
 }
 
 .kiosk-pair-code-input {
-  font-size: 1.5rem;
-  font-weight: 700;
+  font-size: 1.125rem;
+  font-weight: 600;
   letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+.kiosk-pair-teacher-actions {
+  justify-content: center;
+}
+
+.kiosk-pair-panel .actions .button.secondary {
+  width: 100%;
+}
+
+.kiosk-pair-panel .copy-feedback-host {
+  width: 100%;
 }
 
 .kiosk-corner-bar {
@@ -288,6 +573,26 @@
   gap: var(--space-12);
 }
 
+.classroom-summary-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-16);
+}
+
+.classroom-sound-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.classroom-sound-control .button[aria-pressed='true'] {
+  background: var(--secondary);
+  color: var(--on-secondary);
+  border-color: var(--primary);
+}
+
 .classroom-idle-control {
   display: flex;
   flex-wrap: wrap;
@@ -312,21 +617,51 @@
   flex-direction: column;
   gap: var(--space-16);
   border: 1px solid var(--border);
+  min-width: 0;
 }
 
+.classroom-device-card.channel-help,
 .classroom-device-card.has-open-help {
-  border: 2px solid var(--primary);
-  background: var(--warning-surface);
+  border-color: var(--classroom-help-accent);
+  border-inline-start: 5px solid var(--classroom-help-accent);
+  background: color-mix(in oklab, var(--classroom-help-bg) 52%, var(--surface-raised));
 }
 
+.classroom-device-card.channel-stop,
+.classroom-device-card.is-session-stopped {
+  border-color: var(--classroom-stop-accent);
+  border-inline-start: 5px solid var(--classroom-stop-accent);
+  background: color-mix(in oklab, var(--classroom-stop-bg) 55%, var(--surface-raised));
+}
+
+.classroom-device-card.channel-idle,
 .classroom-device-card.is-idle {
-  border: 2px solid var(--warning);
-  background: var(--warning-surface);
+  border: 1px dashed var(--classroom-idle-accent);
+  border-inline-start: 4px solid var(--classroom-idle-accent);
+  background: color-mix(in oklab, var(--classroom-idle-bg) 42%, var(--surface-raised));
+}
+
+.classroom-device-card.channel-ack {
+  border-inline-start: 5px solid var(--classroom-ack-accent);
+}
+
+.classroom-device-card.channel-done {
+  border-inline-start: 5px solid var(--classroom-done-accent);
 }
 
 .classroom-device-card.is-offline {
   opacity: 0.92;
   background: var(--surface-subtle);
+}
+
+.classroom-card-student-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.classroom-card-student-body strong,
+.classroom-card-student-body p {
+  overflow-wrap: anywhere;
 }
 
 .classroom-card-top {
@@ -341,11 +676,13 @@
   display: flex;
   align-items: center;
   gap: var(--space-8);
+  min-width: 0;
 }
 
 .classroom-card-label h2 {
   margin: 0;
   font-size: 1.25rem;
+  overflow-wrap: anywhere;
 }
 
 .classroom-card-student {
@@ -385,28 +722,57 @@
   border-top: 1px solid var(--border);
 }
 
-/* Status Pills */
-.classroom-pill--ok {
-  background: var(--success-surface);
-  color: var(--success);
-}
-
-.classroom-pill--info {
-  background: var(--info-surface);
-  color: var(--info);
-}
-
-.classroom-pill--idle {
-  background: var(--warning-surface);
-  color: var(--warning);
-  border: 1px solid var(--warning);
+/* Status Pills (5 WCAG 2.1 AAA Distinct Semantic Channels) */
+.classroom-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-weight: 700;
 }
 
 .classroom-pill--help {
-  background: var(--primary);
-  color: var(--on-primary);
+  background: var(--classroom-help-bg);
+  color: var(--classroom-help-text);
+  border: 1px solid var(--classroom-help-accent);
   font-weight: 700;
+}
+
+.classroom-pill--stop {
+  background: var(--classroom-stop-bg);
+  color: var(--classroom-stop-text);
+  border: 1px solid var(--classroom-stop-accent);
+  font-weight: 700;
+}
+
+.classroom-pill--idle {
+  background: var(--classroom-idle-bg);
+  color: var(--classroom-idle-text);
+  border: 1px solid var(--classroom-idle-accent);
+  font-weight: 700;
+}
+
+.classroom-pill--ack,
+.classroom-pill--info {
+  background: var(--classroom-ack-bg);
+  color: var(--classroom-ack-text);
+  border: 1px solid color-mix(in oklab, var(--classroom-ack-accent) 45%, transparent);
+}
+
+.classroom-pill--done,
+.classroom-pill--ok {
+  background: var(--classroom-done-bg);
+  color: var(--classroom-done-text);
+  border: 1px solid color-mix(in oklab, var(--classroom-done-accent) 45%, transparent);
+}
+
+.classroom-pill--active {
+  background: var(--secondary);
+  color: var(--on-secondary);
+}
+
+.classroom-pill--break {
+  background: #edf1f4;
+  color: #384a57;
 }
 
 .classroom-pill--offline,
@@ -415,10 +781,24 @@
   color: var(--text-muted);
 }
 
+.classroom-pill--resumed {
+  font-size: 0.75rem;
+}
+
 .classroom-pill--readonly {
-  background: var(--info-surface);
-  color: var(--info);
-  border: 1px solid var(--info);
+  background: var(--classroom-ack-bg);
+  color: var(--classroom-ack-text);
+  border: 1px solid var(--classroom-ack-accent);
+}
+
+@media (forced-colors: active) {
+  .classroom-help-dock,
+  .classroom-device-card,
+  .classroom-dock-chip,
+  .classroom-dock-row,
+  .classroom-pill {
+    border-color: CanvasText;
+  }
 }
 
 /* Pair a Tablet QR Layout */
@@ -472,6 +852,53 @@
   font-size: 0.875rem;
 }
 
+/* 1-to-N Dispatch Dialog: fixed header & sticky action footer with scrollable student list */
+dialog:has(.classroom-dispatch-form) {
+  width: min(680px, calc(100% - 32px));
+  max-height: min(88dvh, calc(100dvh - 32px));
+  padding: 0;
+  overflow: hidden;
+}
+
+dialog:has(.classroom-dispatch-form)[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog:has(.classroom-dispatch-form) > .dialog-heading {
+  flex-shrink: 0;
+  padding: var(--space-16) var(--space-24);
+  margin: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.classroom-dispatch-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.classroom-dispatch-body {
+  padding: var(--space-24);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  min-height: 0;
+  flex: 1;
+  background: var(--surface-raised);
+}
+
+.classroom-dispatch-footer {
+  flex-shrink: 0;
+  padding: var(--space-16) var(--space-24);
+  margin: 0;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 -4px 12px rgb(68 47 40 / 6%);
+}
+
 /* 1-to-N Dispatch List */
 .classroom-dispatch-list {
   list-style: none;
@@ -506,10 +933,397 @@
   grid-column: 1 / -1;
 }
 
-/* Full-Screen Read-Only Silent Observer */
-.observer-shell {
-  display: grid;
+/* Equal-Height 16:10 Mini Live Canvas on ClassroomDeviceCard (UX2-06) */
+.mini-live-canvas-shell {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background: var(--background);
+  container-type: inline-size;
+}
+
+.mini-live-canvas-shell.channel-help {
+  border-color: color-mix(in oklab, var(--classroom-help-accent) 55%, var(--border));
+}
+
+.mini-live-canvas-shell.channel-stop {
+  border-color: color-mix(in oklab, var(--classroom-stop-accent) 55%, var(--border));
+}
+
+.mini-live-canvas-shell.channel-idle {
+  border-color: color-mix(in oklab, var(--classroom-idle-accent) 55%, var(--border));
+}
+
+.mini-live-canvas-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  contain: layout style paint;
+  pointer-events: none;
+  user-select: none;
+}
+
+.mini-live-canvas-virtual {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 960px;
+  height: 600px;
+  transform-origin: top left;
+  transform: scale(var(--mini-scale, 0.35));
+  overflow: hidden;
+  background: var(--background);
+  padding: 20px 28px;
+  box-sizing: border-box;
+}
+
+.mini-live-canvas-hit {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 10px;
+}
+
+.mini-live-canvas-hit:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: -3px;
+}
+
+.mini-live-canvas-hover-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgb(28 22 18 / 84%);
+  color: #fffcf7;
+  font-size: 0.75rem;
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity var(--motion-status-ms, 160ms) ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mini-live-canvas-hit:hover .mini-live-canvas-hover-pill,
+  .mini-live-canvas-hit:focus-visible .mini-live-canvas-hover-pill {
+    opacity: 1;
+  }
+}
+
+@container (max-width: 240px) {
+  .mini-live-canvas-hover-pill {
+    display: none;
+  }
+}
+
+/* Shared Live Screen Mirror (Mini Canvas + Full-Screen Observer) */
+.live-mirror-root {
+  position: relative;
+  width: 100%;
+  min-height: 100%;
+}
+
+.live-mirror-root--mini {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.live-mirror-root--mini .live-mirror-content {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.live-mirror-root.is-offline .live-mirror-content {
+  opacity: 0.48;
+  filter: grayscale(0.35);
+}
+
+.live-mirror-standby,
+.live-mirror-preparing,
+.live-mirror-help-waiting,
+.live-mirror-break-standalone,
+.live-mirror-result,
+.live-mirror-stopped {
+  min-height: 360px;
+  justify-content: center;
+}
+
+.live-mirror-root--mini .centered-task {
+  min-height: 0;
+  padding: 12px;
+  gap: 10px;
+}
+
+/* Preserve landscape 960x600 tablet grid inside mini canvas even when viewed on a narrow teacher phone */
+.live-mirror-root--mini .choice-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-16);
+}
+
+.live-mirror-root--mini .choice-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.live-mirror-root--mini .choice-grid:not(.order-choices) .choice-card {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  text-align: center;
+  min-height: 200px;
+}
+
+.live-mirror-root--mini .choice-grid:not(.order-choices) .choice-card img {
+  width: auto;
+  height: 148px;
+}
+
+.live-mirror-root--mini .order-slots {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-block: 10px;
+}
+
+.live-mirror-root--mini .order-slot {
+  min-height: 76px;
+}
+
+.live-mirror-root--mini .order-choices .choice-card {
+  min-height: 108px;
+  padding: 10px;
+}
+
+.live-mirror-root--mini .order-choices .choice-card img {
+  height: 92px;
+}
+
+.live-mirror-stopped {
+  padding: var(--space-24);
+  border-radius: var(--radius-card);
+  border: 2px solid var(--classroom-stop-accent);
+  background: var(--classroom-stop-bg);
+  color: var(--classroom-stop-text);
+}
+
+.live-mirror-stopped.is-acknowledged {
+  border-color: var(--classroom-ack-accent);
+  background: var(--classroom-ack-bg);
+  color: var(--classroom-ack-text);
+}
+
+.live-mirror-stopped-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  border: 1px solid currentColor;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.live-mirror-result.is-all-done {
+  padding: var(--space-24);
+  border-radius: var(--radius-card);
+  border: 2px solid var(--classroom-done-accent);
+  background: var(--classroom-done-bg);
+}
+
+.observer-stage-frame {
+  position: relative;
+}
+
+.live-mirror-break-veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-24);
+  border-radius: var(--radius-card);
+  background-color: rgb(24 19 16 / 52%);
+  backdrop-filter: blur(8px) saturate(0.85);
+  -webkit-backdrop-filter: blur(8px) saturate(0.85);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .live-mirror-break-veil {
+    background-color: rgb(24 19 16 / 74%);
+  }
+}
+
+.live-mirror-break-card {
+  max-width: 520px;
+  width: 100%;
+  padding: var(--space-24);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text);
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: var(--space-8);
+  box-shadow: 0 12px 32px rgb(24 19 16 / 24%);
+}
+
+.live-mirror-break-card h2,
+.live-mirror-break-card p {
+  margin: 0;
+}
+
+.live-mirror-status-ribbon {
+  position: absolute;
+  top: 12px;
+  inset-inline-start: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 1rem;
+  font-weight: 700;
+  border: 2px solid currentColor;
+  box-shadow: 0 4px 14px rgb(24 19 16 / 14%);
+}
+
+.live-mirror-status-ribbon.is-help {
+  background: var(--classroom-help-bg);
+  color: var(--classroom-help-text);
+  border-color: var(--classroom-help-accent);
+}
+
+.live-mirror-status-ribbon.is-ack {
+  background: var(--classroom-ack-bg);
+  color: var(--classroom-ack-text);
+  border-color: var(--classroom-ack-accent);
+}
+
+.live-mirror-offline-veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgb(248 242 234 / 72%);
+  color: var(--text);
+  font-size: 1.125rem;
+  text-align: center;
+}
+
+.observer-plan-mirror {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.observer-plan-mirror h2,
+.observer-plan-mirror p {
+  margin: 0;
+}
+
+.observer-plan-tiles {
+  display: grid;
+  gap: var(--space-8);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.observer-plan-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: 12px 16px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  font-weight: 600;
+}
+
+.observer-plan-badge.is-done {
+  background: var(--classroom-done-bg);
+  color: var(--classroom-done-text);
+}
+
+.observer-plan-badge.is-active,
+.observer-plan-badge.is-next {
+  background: var(--secondary);
+  color: var(--on-secondary);
+}
+
+.observer-plan-badge.is-stop {
+  background: var(--classroom-stop-bg);
+  color: var(--classroom-stop-text);
+}
+
+.observer-plan-badge.is-later {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+/* Full-Viewport 100dvh Theater Observer & ObserverSwitcherBar (UX2-07) */
+.observer-theater-root {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+}
+
+.observer-theater-root:fullscreen,
+.observer-theater-root:-webkit-full-screen {
+  overflow-y: auto;
+  max-height: 100%;
+  background: var(--background);
+}
+
+.observer-theater-shell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.observer-theater-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--page-gutter);
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 2px 10px rgb(68 47 40 / 6%);
+}
+
+.observer-theater-main {
+  flex: 1;
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: var(--space-16) var(--page-gutter) var(--space-24);
+  display: grid;
+  align-content: start;
+  gap: var(--space-16);
+  box-sizing: border-box;
+}
+
+.observer-shell {
+  display: flex;
+  flex-direction: column;
 }
 
 .observer-toolbar {
@@ -517,7 +1331,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-16);
+  gap: var(--space-12);
 }
 
 .observer-toolbar-left,
@@ -525,28 +1339,205 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-12);
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.observer-toolbar-right .button {
+  min-height: 40px;
+  padding: 6px 12px;
 }
 
 .observer-identity {
   display: flex;
   align-items: center;
   gap: var(--space-12);
+  min-width: 0;
+}
+
+.observer-identity > div {
+  min-width: 0;
 }
 
 .observer-identity h1 {
   margin: 0;
-  font-size: 1.375rem;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
 }
 
 .observer-identity p {
   margin: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.observer-switcher-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--border);
+}
+
+.observer-switcher-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.observer-switcher-item {
+  flex: none;
+}
+
+.observer-switcher-step,
+.observer-switcher-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.observer-switcher-step {
+  flex: none;
+  background: var(--surface-subtle);
+}
+
+.observer-switcher-step:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.observer-switcher-pill.is-current {
+  border-width: 2px;
+  border-color: var(--primary);
+  background: var(--secondary);
+  color: var(--on-secondary);
+}
+
+.observer-switcher-pill.has-alert-help {
+  border-color: var(--classroom-help-accent);
+  background: var(--classroom-help-bg);
+  color: var(--classroom-help-text);
+}
+
+.observer-switcher-pill.has-alert-stop {
+  border-color: var(--classroom-stop-accent);
+  background: var(--classroom-stop-bg);
+  color: var(--classroom-stop-text);
+}
+
+.observer-switcher-pill.has-alert-idle {
+  border-color: var(--classroom-idle-accent);
+  background: var(--classroom-idle-bg);
+  color: var(--classroom-idle-text);
+}
+
+.observer-switcher-pill.is-current.has-alert-help,
+.observer-switcher-pill.is-current.has-alert-stop,
+.observer-switcher-pill.is-current.has-alert-idle {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+.observer-switcher-step:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.observer-switcher-pill:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: -2px;
+}
+
+.observer-switcher-name {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.observer-switcher-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.observer-switcher-dot.is-online {
+  background: var(--success);
+}
+
+.observer-switcher-dot.is-offline {
+  background: var(--text-muted);
+}
+
+.observer-switcher-dot.is-help {
+  background: var(--classroom-help-accent);
+}
+
+.observer-switcher-dot.is-stop {
+  background: var(--classroom-stop-accent);
+}
+
+.observer-switcher-dot.is-idle {
+  background: var(--classroom-idle-accent);
+}
+
+.observer-switcher-dot.is-ack {
+  background: var(--classroom-ack-accent);
+}
+
+.observer-switcher-dot.is-done {
+  background: var(--classroom-done-accent);
+}
+
+.observer-switcher-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: rgb(255 252 247 / 78%);
+  color: inherit;
+}
+
+.observer-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .observer-viewport {
   border: 2px dashed var(--info);
-  background: var(--background);
+  background: var(--surface-raised);
   padding: var(--space-24);
+  min-width: 0;
 }
 
 .learning-stage-observer[inert],
@@ -555,9 +1546,67 @@
   user-select: none;
 }
 
+@media (pointer: coarse) {
+  .observer-switcher-step,
+  .observer-switcher-pill {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-live-canvas-hover-pill {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .mini-live-canvas-shell,
+  .observer-switcher-pill,
+  .observer-switcher-step,
+  .live-mirror-stopped,
+  .live-mirror-status-ribbon {
+    border-color: CanvasText;
+  }
+}
+
+@media (max-width: 720px), (max-height: 640px) {
+  .observer-theater-header {
+    position: static;
+  }
+}
+
 @media (max-width: 720px) {
   .classroom-qr-layout,
   .classroom-dispatch-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .observer-switcher-step-text,
+  .observer-kbd {
+    display: none;
+  }
+
+  .observer-viewport {
+    padding: var(--space-16);
+  }
+}
+
+@media (max-width: 680px), (max-height: 520px) {
+  dialog:has(.classroom-dispatch-form) {
+    width: calc(100% - 24px);
+    max-width: calc(100% - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 0;
+    border-radius: 20px;
+    overflow: hidden;
+  }
+
+  .classroom-dispatch-body {
+    padding: var(--space-16);
+  }
+
+  dialog:has(.classroom-dispatch-form) > .dialog-heading,
+  .classroom-dispatch-footer {
+    padding: var(--space-12) var(--space-16);
   }
 }

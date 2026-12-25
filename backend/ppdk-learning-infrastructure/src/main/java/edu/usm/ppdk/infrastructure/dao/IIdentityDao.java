@@ -14,6 +14,7 @@ public interface IIdentityDao {
     int insertTeacher(@Param("account") TeacherAccountPO account, @Param("createdAt") Instant createdAt);
     String findSystemSecret(@Param("name") String name);
     int insertSystemSecretIfAbsent(@Param("name") String name, @Param("secretHash") String secretHash, @Param("updatedAt") Instant updatedAt);
+    int upsertSystemSecret(@Param("name") String name, @Param("secretHash") String secretHash, @Param("updatedAt") Instant updatedAt);
     BrowserSessionPO findSession(@Param("hash") String hash);
     BrowserSessionPO lockSession(@Param("hash") String hash);
     int insertSession(BrowserSessionPO session);

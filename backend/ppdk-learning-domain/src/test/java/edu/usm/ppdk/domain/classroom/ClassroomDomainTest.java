@@ -79,10 +79,48 @@ class ClassroomDomainTest {
     void helpRequestAndLiveStageMirrorValidateCompleteClassroomFields() {
         var open = HelpRequestAggregate.open(new HelpRequestId(UUID.randomUUID()), deviceId, teacher,
                 contextId, studentId, HelpReasonVO.LEARNER_BUTTON, now);
-        var ack = open.acknowledge(teacher, now.plusSeconds(5));
-        assertEquals(HelpRequestStatusVO.ACKNOWLEDGED, ack.status());
-        assertSame(ack, ack.acknowledge(teacher, now.plusSeconds(6)));
-        var resolved = ack.resolve(now.plusSeconds(15));
+        assertNull(open.studentResumedAt());
+        assertEquals(HelpReasonVO.SESSION_STOPPED, HelpReasonVO.parseOrDefault("session_stopped"));
+
+        // Student resumes without revoking teacher visibility -> status remains OPEN with studentResumedAt populated
+        var resumed = open.markStudentResumed(now.plusSeconds(3));
+        assertEquals(HelpRequestStatusVO.OPEN, resumed.status());
+        assertEquals(now.plusSeconds(3), resumed.studentResumedAt());
+        assertSame(resumed, resumed.markStudentResumed(now.plusSeconds(4)));
+
+        // Teacher acknowledge preserves studentResumedAt
+        var ackResumed = resumed.acknowledge(teacher, now.plusSeconds(5));
+        assertEquals(HelpRequestStatusVO.ACKNOWLEDGED, ackResumed.status());
+        assertEquals(now.plusSeconds(3), ackResumed.studentResumedAt());
+        assertSame(ackResumed, ackResumed.acknowledge(teacher, now.plusSeconds(6)));
+
+        // Reopen by student clears studentResumedAt and resets to OPEN with new reason
+        var reopened = ackResumed.reopenByStudent(HelpReasonVO.PLAN, now.plusSeconds(8));
+        assertEquals(HelpRequestStatusVO.OPEN, reopened.status());
+        assertEquals(HelpReasonVO.PLAN, reopened.reason());
+        assertEquals(now.plusSeconds(8), reopened.requestedAt());
+        assertNull(reopened.acknowledgedAt());
+        assertNull(reopened.studentResumedAt());
+
+        // Transition active help into terminal all_ended completion notice without losing idempotency
+        var allDone = reopened.escalateToAllEnded(now.plusSeconds(9));
+        assertEquals(HelpRequestStatusVO.OPEN, allDone.status());
+        assertEquals(HelpReasonVO.ALL_ENDED, allDone.reason());
+        assertNull(allDone.acknowledgedAt());
+        assertNull(allDone.studentResumedAt());
+        assertSame(allDone, allDone.escalateToAllEnded(now.plusSeconds(9)));
+
+        // Escalate to session_stopped overwrites active request cleanly and preserves ACKNOWLEDGED on idempotent retry
+        var stopped = allDone.escalateToStopped(now.plusSeconds(10));
+        assertEquals(HelpRequestStatusVO.OPEN, stopped.status());
+        assertEquals(HelpReasonVO.SESSION_STOPPED, stopped.reason());
+        assertNull(stopped.acknowledgedAt());
+        assertNull(stopped.studentResumedAt());
+        assertSame(stopped, stopped.escalateToAllEnded(now.plusSeconds(11)));
+        var stoppedAck = stopped.acknowledge(teacher, now.plusSeconds(12));
+        assertSame(stoppedAck, stoppedAck.escalateToStopped(now.plusSeconds(13)));
+
+        var resolved = stoppedAck.resolve(now.plusSeconds(15));
         assertEquals(HelpRequestStatusVO.RESOLVED, resolved.status());
         assertSame(resolved, resolved.resolve(now.plusSeconds(20)));
         assertEquals("VALIDATION_FAILED", assertThrows(BusinessException.class,

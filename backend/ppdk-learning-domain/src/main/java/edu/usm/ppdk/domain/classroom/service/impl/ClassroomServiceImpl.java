@@ -270,7 +270,27 @@ public final class ClassroomServiceImpl implements IClassroomService {
         device.requirePairedKiosk();
         var existing = helpRequests.findActiveByDeviceId(device.id(), true);
         if (existing.isPresent()) {
-            return existing.get();
+            var current = existing.get();
+            if (reason == HelpReasonVO.SESSION_STOPPED) {
+                var escalated = current.escalateToStopped(now());
+                if (escalated != current) {
+                    helpRequests.update(escalated);
+                }
+                return escalated;
+            }
+            if (reason == HelpReasonVO.ALL_ENDED) {
+                var completed = current.escalateToAllEnded(now());
+                if (completed != current) {
+                    helpRequests.update(completed);
+                }
+                return completed;
+            }
+            if (current.studentResumedAt() != null) {
+                var reopened = current.reopenByStudent(reason, now());
+                helpRequests.update(reopened);
+                return reopened;
+            }
+            return current;
         }
         var created = HelpRequestAggregate.open(
                 new HelpRequestId(UUID.randomUUID()),
@@ -320,6 +340,18 @@ public final class ClassroomServiceImpl implements IClassroomService {
             helpRequests.update(next);
         }
         return next;
+    }
+
+    public Optional<HelpRequestAggregate> markActiveHelpRequestStudentResumed(ClassroomDeviceId deviceId) {
+        var active = helpRequests.findActiveByDeviceId(deviceId, true);
+        if (active.isEmpty()) return Optional.empty();
+        var current = active.get();
+        var next = current.markStudentResumed(now());
+        if (next != current) {
+            helpRequests.update(next);
+            return Optional.of(next);
+        }
+        return Optional.empty();
     }
 
     public Optional<HelpRequestAggregate> resolveActiveHelpRequestOnDevice(ClassroomDeviceId deviceId) {

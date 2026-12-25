@@ -148,6 +148,14 @@ class ClassroomSseHttpTest {
                     assertEquals(200, teacher.send("POST", "/classroom/help-requests/" + helpId + "/acknowledge", null, true).statusCode());
                     assertTrue(kioskStream.awaitLineContaining("help_acknowledged", 5000));
 
+                    // Student taps Continue learning -> cancelHelp marks studentResumedAt and broadcasts help_updated (NOT help_resolved)
+                    assertEquals(204, kiosk.send("POST", "/kiosk/help-request/cancel", null, true).statusCode());
+                    assertTrue(teacherStream.awaitLineContaining("studentResumedAt", 5000));
+
+                    // Student confirms Stop practice -> escalates to session_stopped and broadcasts help_requested
+                    assertEquals(200, kiosk.send("POST", "/kiosk/help-request", "{\"reason\":\"session_stopped\"}", true).statusCode());
+                    assertTrue(teacherStream.awaitLineContaining("session_stopped", 5000));
+
                     // Graceful release -> Kiosk receives release_requested
                     assertEquals(200, teacher.send("POST", "/classroom/devices/" + classroomDeviceId + "/release", "{\"force\":false}", true).statusCode());
                     assertTrue(kioskStream.awaitLineContaining("release_requested", 5000));

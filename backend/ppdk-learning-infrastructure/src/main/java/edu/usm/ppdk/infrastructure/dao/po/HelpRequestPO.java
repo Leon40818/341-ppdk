@@ -12,4 +12,5 @@ public record HelpRequestPO(
         String reason,
         Instant requestedAt,
         Instant acknowledgedAt,
-        Instant resolvedAt) { }
+        Instant resolvedAt,
+        Instant studentResumedAt) { }

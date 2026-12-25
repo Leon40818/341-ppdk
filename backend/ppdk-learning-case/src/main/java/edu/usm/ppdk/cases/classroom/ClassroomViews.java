@@ -71,7 +71,8 @@ public final class ClassroomViews {
                 h.reason().wire(),
                 h.requestedAt(),
                 h.acknowledgedAt(),
-                h.resolvedAt());
+                h.resolvedAt(),
+                h.studentResumedAt());
     }
 
     public static ClassroomDeviceResponseDTO device(

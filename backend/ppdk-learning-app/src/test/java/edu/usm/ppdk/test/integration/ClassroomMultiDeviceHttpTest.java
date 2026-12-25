@@ -440,17 +440,56 @@ class ClassroomMultiDeviceHttpTest {
                 assertEquals(helpId, ((Map<?, ?>) snap.get("openHelpRequest")).get("helpRequestId"));
                 assertNotNull(snap.get("bundle"));
 
-                // Teacher acknowledge -> ACKNOWLEDGED; Child cancel -> RESOLVED (204); New tap + Teacher resolve -> RESOLVED
+                // V10 UX2-03 & UX2-04: Teacher acknowledge -> ACKNOWLEDGED; Child cancel stamps studentResumedAt WITHOUT resolving!
+                assertNull(((Map<?, ?>) snap.get("openHelpRequest")).get("studentResumedAt"));
                 var acked = teacher.send("POST", "/classroom/help-requests/" + helpId + "/acknowledge", null, true);
                 assertEquals(200, acked.statusCode());
                 assertEquals("ACKNOWLEDGED", body(acked).get("status"));
+                assertNull(body(acked).get("studentResumedAt"));
+
+                assertEquals(204, tablet.kiosk.send("POST", "/kiosk/help-request/cancel", null, true).statusCode());
+                var snapAfterResume = body(teacher.send("GET", "/classroom/devices/" + tablet.classroomDeviceId + "/snapshot", null, false));
+                var resumedHelp = (Map<?, ?>) snapAfterResume.get("openHelpRequest");
+                assertNotNull(resumedHelp, "Student cancel must preserve teacher visibility with studentResumedAt");
+                assertEquals(helpId, resumedHelp.get("helpRequestId"));
+                assertEquals("ACKNOWLEDGED", resumedHelp.get("status"));
+                assertNotNull(resumedHelp.get("studentResumedAt"));
+                // Second cancel is idempotent (preserves studentResumedAt)
                 assertEquals(204, tablet.kiosk.send("POST", "/kiosk/help-request/cancel", null, true).statusCode());
 
-                var hNext = body(tablet.kiosk.send("POST", "/kiosk/help-request", "{\"reason\":\"attempt_pause\"}", true));
-                assertNotEquals(helpId, hNext.get("helpRequestId"));
-                var resolved = teacher.send("POST", "/classroom/help-requests/" + hNext.get("helpRequestId") + "/resolve", null, true);
+                // Student re-requests help after resuming -> reopens same row cleanly to OPEN with cleared studentResumedAt
+                var reopened = body(tablet.kiosk.send("POST", "/kiosk/help-request", "{\"reason\":\"attempt_pause\"}", true));
+                assertEquals(helpId, reopened.get("helpRequestId"));
+                assertEquals("OPEN", reopened.get("status"));
+                assertEquals("attempt_pause", reopened.get("reason"));
+                assertNull(reopened.get("acknowledgedAt"));
+                assertNull(reopened.get("studentResumedAt"));
+
+                // Student confirms Stop practice -> escalates active ticket to first-class session_stopped
+                var stopped = body(tablet.kiosk.send("POST", "/kiosk/help-request", "{\"reason\":\"session_stopped\"}", true));
+                assertEquals(helpId, stopped.get("helpRequestId"));
+                assertEquals("OPEN", stopped.get("status"));
+                assertEquals("session_stopped", stopped.get("reason"));
+                assertNull(stopped.get("studentResumedAt"));
+
+                // Teacher acknowledges session_stopped; idempotent retry from student preserves ACKNOWLEDGED
+                var stoppedAck = body(teacher.send("POST", "/classroom/help-requests/" + helpId + "/acknowledge", null, true));
+                assertEquals("ACKNOWLEDGED", stoppedAck.get("status"));
+                var stoppedRetry = body(tablet.kiosk.send("POST", "/kiosk/help-request", "{\"reason\":\"session_stopped\"}", true));
+                assertEquals(helpId, stoppedRetry.get("helpRequestId"));
+                assertEquals("ACKNOWLEDGED", stoppedRetry.get("status"));
+
+                // Teacher explicitly resolves -> RESOLVED
+                var resolved = teacher.send("POST", "/classroom/help-requests/" + helpId + "/resolve", null, true);
                 assertEquals(200, resolved.statusCode());
                 assertEquals("RESOLVED", body(resolved).get("status"));
+
+                // New standalone session_stopped request -> creates a fresh ticket ID and auto-resolves on device unpair/release
+                var freshStop = body(tablet.kiosk.send("POST", "/kiosk/help-request", "{\"reason\":\"session_stopped\"}", true));
+                assertNotEquals(helpId, freshStop.get("helpRequestId"));
+                assertEquals("session_stopped", freshStop.get("reason"));
+                assertEquals("OPEN", freshStop.get("status"));
+                assertNull(freshStop.get("studentResumedAt"));
             } finally {
                 teacher.send("DELETE", "/classroom/devices/" + tablet.classroomDeviceId, null, true);
             }
