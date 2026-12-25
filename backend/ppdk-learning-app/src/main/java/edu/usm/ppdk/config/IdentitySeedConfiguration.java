@@ -2,6 +2,8 @@ package edu.usm.ppdk.config;
 
 import edu.usm.ppdk.api.dto.TeacherSeedRequestDTO;
 import edu.usm.ppdk.cases.identity.IIdentitySeedCase;
+import edu.usm.ppdk.domain.identity.adapter.repository.ISystemSecretRepository;
+import edu.usm.ppdk.infrastructure.adapter.repository.HotReloadSystemSecretRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationRunner;
@@ -28,8 +30,12 @@ public class IdentitySeedConfiguration {
 
     @Bean
     @org.springframework.core.annotation.Order(5)
-    public ApplicationRunner registrationSecretSeed(IIdentitySeedCase seeds, Environment environment) {
+    public ApplicationRunner registrationSecretSeed(IIdentitySeedCase seeds, ISystemSecretRepository systemSecrets, Environment environment) {
         return arguments -> {
+            if (systemSecrets instanceof HotReloadSystemSecretRepository hotReload
+                    && hotReload.syncExternalSecretIfPresent().isPresent()) {
+                return;
+            }
             String rawSecret = resolveRegistrationSecret(environment);
             if (rawSecret == null) {
                 return;
