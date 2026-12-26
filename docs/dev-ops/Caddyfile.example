@@ -1,0 +1,77 @@
+# PPDK Classroom v2 — Production Caddy 2 HTTPS Reverse-Proxy Template
+# Reference: docs/dev-ops/public-deployment.md & openspec/changes/classroom-multi-device/design.md §6
+#
+# Caddy automatically provisions and renews TLS certificates via Let's Encrypt so
+# `__Host-ppdk-session` (`Secure; HttpOnly; SameSite=Lax; Path=/`), Service Worker,
+# Web Locks, and clipboard APIs work cleanly on all teacher and student tablets.
+#
+# Replace `ppdk.example.edu` and `/srv/ppdk/dist-live` with your host values.
+# Set PPDK_HTTP_ORIGIN=https://ppdk.example.edu on the Java 21 backend (127.0.0.1:8091).
+
+ppdk.example.edu {
+	# Security headers
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# Keep Spring Actuator private to loopback only
+	@actuator path /actuator /actuator/*
+	handle @actuator {
+		respond 404
+	}
+
+	# 1. Dedicated UNBUFFERED SSE routes for Teacher Classroom Wall & Student Kiosk tablets
+	@sse path /api/v1/classroom/events /api/v1/kiosk/events
+	handle @sse {
+		reverse_proxy 127.0.0.1:8091 {
+			# Flush every chunk immediately without waiting for buffer fill
+			flush_interval -1
+
+			# Prevent upstream compression from buffering small SSE frames
+			# (Caddy forwards Host, Origin, X-Forwarded-Proto, and X-Forwarded-For automatically)
+			header_up Accept-Encoding identity
+
+			transport http {
+				read_timeout 0
+				write_timeout 0
+				response_header_timeout 30s
+			}
+		}
+	}
+
+	# 2. Standard REST API and frozen teaching content assets
+	@backend path /api/v1/* /content/*
+	handle @backend {
+		request_body {
+			max_size 2MB
+		}
+		reverse_proxy 127.0.0.1:8091 {
+			# Caddy preserves Host, Origin, X-Forwarded-Proto, and X-Forwarded-For automatically
+			header_up Host {host}
+		}
+	}
+
+	# 3. Frontend dist-live static bundle + SPA fallback
+	handle {
+		root * /srv/ppdk/dist-live
+
+		@immutable path /assets/*
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+		@nocache path / /index.html /ppdk-live-worker.js /ppdk-live-graph.json /precache-manifest.json
+		header @nocache Cache-Control "no-cache, no-store, must-revalidate"
+
+		# Caddy evaluates header before try_files rewrite; cover SPA routes (/login, /pair, /learn/*, /teacher/*)
+		@spaFallback not path /assets/* / /index.html /ppdk-live-worker.js /ppdk-live-graph.json /precache-manifest.json
+		header @spaFallback Cache-Control "no-cache"
+
+		encode zstd gzip
+		try_files {path} {path}/ /index.html
+		file_server
+	}
+}
