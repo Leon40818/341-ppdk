@@ -4,6 +4,7 @@ import { artworkAssets } from '../components/artwork-assets';
 const LEARNER_ESSENTIAL_UI_ASSETS = new Set<string>([
   'avatar-1',
   'avatar-2',
+  'teacher',
   'cup',
   'numbers',
   'sunrise',
@@ -19,6 +20,7 @@ const LEARNER_ESSENTIAL_UI_ASSETS = new Set<string>([
   'reward-star',
   'reward-leaf',
   'device',
+  'sync',
   'check',
   'warning',
   'close',

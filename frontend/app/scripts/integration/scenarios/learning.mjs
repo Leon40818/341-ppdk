@@ -261,9 +261,11 @@ async function stoppedSelect(h, targetPage, activity) {
     item.choices.find((choice) => choice.id !== item.correctChoiceId).id,
   );
   await targetPage.getByRole('button', { name: 'Break', exact: true }).click();
-  await targetPage.getByRole('button', { name: 'Stop this activity', exact: true }).click();
-  await targetPage.getByRole('button', { name: 'Stop activity', exact: true }).click();
-  await finishPractice(h, targetPage, id, 'Activity stopped');
+  const stopDialog = targetPage.getByRole('dialog');
+  await h.expect(stopDialog).toBeVisible();
+  await stopDialog.getByRole('button', { name: 'Stop practice', exact: true }).click();
+  await stopDialog.getByRole('button', { name: 'Stop practice', exact: true }).click();
+  await finishPractice(h, targetPage, id, 'Practice stopped');
 }
 
 export async function inspectReport(h) {

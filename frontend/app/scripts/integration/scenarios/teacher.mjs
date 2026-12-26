@@ -152,7 +152,7 @@ async function previewWithoutRecords(h, student) {
     .click();
   await page.locator('summary', { hasText: 'Preview Everyday objects' }).click();
   await page.getByRole('link', { name: 'Open full preview', exact: true }).click();
-  await expect(page.getByText('Teacher preview', { exact: true })).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: 'Teacher preview controls' })).toBeVisible();
   await page.getByRole('button', { name: 'Cup', exact: true }).click();
   await expect(page.getByText("That's right", { exact: true }).first()).toBeVisible();
   await page.getByRole('link', { name: 'Exit preview', exact: true }).click();

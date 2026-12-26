@@ -48,7 +48,48 @@
   margin-top: var(--space-24);
 }
 .dialog-learning-pause {
-  width: min(800px, calc(100% - 32px));
+  width: min(760px, calc(100% - 32px));
+}
+dialog.dialog-learning-pause:modal {
+  overscroll-behavior: contain;
+}
+dialog.dialog-learning-pause::backdrop,
+dialog.dialog-learning-pause[open]::backdrop {
+  background-color: rgb(24 19 16 / 56%);
+  backdrop-filter: blur(10px) saturate(0.85);
+  -webkit-backdrop-filter: blur(10px) saturate(0.85);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  dialog.dialog-learning-pause::backdrop,
+  dialog.dialog-learning-pause[open]::backdrop {
+    background-color: rgb(24 19 16 / 74%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.dialog-learning-pause[open] {
+    opacity: 1;
+    transform: scale(1);
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+    transition-behavior: allow-discrete;
+    @starting-style {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  dialog.dialog-learning-pause[open]::backdrop {
+    opacity: 1;
+    transition-property: opacity, display, overlay;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+    transition-behavior: allow-discrete;
+    @starting-style {
+      opacity: 0;
+    }
+  }
 }
 .dialog-learning-pause .dialog-heading {
   position: relative;

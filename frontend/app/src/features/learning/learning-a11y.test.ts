@@ -2,12 +2,15 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { Notice } from '../../components/primitives/Notice';
+import { PauseStopGate } from '../../components/PauseStopGate';
 import { ActivityRow } from '../shared/ActivityPresentation';
 import { LearningStage, LearningSupports } from './LearningStage';
 import { shouldFocusRetrySave } from './LearningAttempt';
+import { ActivityFinishedView, SessionStoppedView } from './LearningResult';
 import { learnerCopy } from './learner-copy';
 import content from '../../mocks/activities.json';
 import type { Activity } from '../../api/types';
+import type { LocalContext } from '../../storage/database';
 
 const activities = content.activities as Activity[];
 
@@ -277,5 +280,178 @@ describe('UX-04, UX-11, UX-12 accessible markup verification', () => {
     expect(shouldFocusRetrySave('QuotaExceededError', 2, 1)).toBe(true);
     // Cleared error never requests focus
     expect(shouldFocusRetrySave('', 2, 1)).toBe(false);
+  });
+
+  it('UX2-02 PauseStopGate modal omits duplicate Ask teacher and uses Stop practice confirmation copy', () => {
+    const pauseHtml = renderToStaticMarkup(
+      createElement(PauseStopGate, {
+        modal: true,
+        showAskTeacher: false,
+        panel: 'pause',
+        disabled: false,
+        online: true,
+        onPanel: vi.fn(),
+        onContinue: vi.fn(),
+        onStop: vi.fn(),
+      }),
+    );
+    expect(pauseHtml).toContain('dialog-learning-pause');
+    expect(pauseHtml).toContain('Continue learning');
+    expect(pauseHtml).toContain('Stop practice');
+    expect(pauseHtml).not.toContain('Ask teacher');
+
+    const stopHtml = renderToStaticMarkup(
+      createElement(PauseStopGate, {
+        modal: true,
+        showAskTeacher: false,
+        panel: 'stop',
+        disabled: false,
+        online: true,
+        onPanel: vi.fn(),
+        onContinue: vi.fn(),
+        onStop: vi.fn(),
+      }),
+    );
+    expect(stopHtml).toContain('Stop this practice session?');
+    expect(stopHtml).toContain('Keep learning');
+    expect(stopHtml).toContain('Stop practice');
+  });
+
+  it('UX2-04 separates ActivityFinishedView (Break only when remaining > 0) from SessionStoppedView (auto-notify, zero Break/Ask teacher)', () => {
+    const en = learnerCopy('en');
+    const makeLocal = (acts: Activity[]): LocalContext =>
+      ({
+        ready: true,
+        deviceId: 'dev-1',
+        info: {
+          contextId: 'ctx-1',
+          ownerTeacherId: 't-1',
+          studentId: 's-1',
+          planRevisionId: 'rev-1',
+          status: 'ACTIVE',
+          bundleDigest: '0'.repeat(64),
+        },
+        bundle: {
+          contextId: 'ctx-1',
+          bundleDigest: '0'.repeat(64),
+          planRevisionId: 'rev-1',
+          student: { id: 's-1', alias: 'Aina', avatarKey: 'AVATAR_1', ownerTeacherId: 't-1' },
+          settings: {
+            optionCount: 3,
+            soundEnabled: false,
+            celebrationEnabled: true,
+            rewardKind: 'STAR',
+            language: 'en',
+          },
+          activities: acts,
+        },
+      }) as unknown as LocalContext;
+
+    const makeSaved = (state: 'completed' | 'finished_with_skips' | 'ended_early') => ({
+      queued: {
+        key: 'queue:att-1',
+        title: activities[0].title,
+        envelope: {
+          attemptId: 'att-1',
+          contextId: 'ctx-1',
+          studentId: 's-1',
+          activityId: activities[0].id,
+          activityVersion: 1,
+          deviceId: 'dev-1',
+          payloadVersion: 1,
+          startedAt: '2026-12-08T01:00:00Z',
+          endedAt: '2026-12-08T01:02:00Z',
+          activeMs: 12000,
+          endReason: state === 'ended_early' ? ('STOPPED' as const) : ('FINISHED' as const),
+          items: [],
+        },
+      },
+      derived: {
+        state,
+        rewardKind: state === 'completed' ? ('STAR' as const) : null,
+        counts: {
+          plannedItems: 5,
+          resolvedItems: (() => {
+            if (state === 'completed') return 5;
+            if (state === 'finished_with_skips') return 3;
+            return 1;
+          })(),
+          skippedItems: state === 'finished_with_skips' ? 2 : 0,
+        },
+      },
+    });
+
+    // Multi-activity plan with 1 remaining -> keeps Next activity, Back to my activities, Ask teacher, Break, and joyful reward card
+    const multiFinishedHtml = renderToStaticMarkup(
+      createElement(ActivityFinishedView, {
+        data: makeSaved('completed') as never,
+        attemptId: 'att-1',
+        local: makeLocal([activities[0], activities[1]]),
+        copy: en,
+      }),
+    );
+    expect(multiFinishedHtml).toContain('Activity 1 of 2 completed');
+    expect(multiFinishedHtml).toContain('You earned a Star!');
+    expect(multiFinishedHtml).toContain('Next activity');
+    expect(multiFinishedHtml).toContain('Back to my activities');
+    expect(multiFinishedHtml).toContain('Break');
+
+    // Finished with skips -> renders encouraging effort card explaining how to earn a Star/Leaf
+    const skippedHtml = renderToStaticMarkup(
+      createElement(ActivityFinishedView, {
+        data: makeSaved('finished_with_skips') as never,
+        attemptId: 'att-1',
+        local: makeLocal([activities[0]]),
+        copy: en,
+      }),
+    );
+    expect(skippedHtml).toContain('Nice effort!');
+    expect(skippedHtml).toContain('earn a Star');
+
+    // All activities completed (remaining === 0) -> auto-notifies teacher via calm green card, ZERO Back to my activities, ZERO Break, ZERO Ask teacher to finish help ticket
+    const allDoneHtml = renderToStaticMarkup(
+      createElement(ActivityFinishedView, {
+        data: makeSaved('completed') as never,
+        attemptId: 'att-1',
+        local: makeLocal([activities[0]]),
+        copy: en,
+      }),
+    );
+    expect(allDoneHtml).toContain('data-testid="session-all-done-notice"');
+    expect(allDoneHtml).not.toContain('Back to my activities');
+    expect(allDoneHtml).not.toContain('Ask teacher to finish');
+    expect(allDoneHtml).not.toContain('result-rest');
+    expect(allDoneHtml).not.toContain('>Break<');
+
+    // SessionStoppedView: clean 2-line heading + subtitle, ZERO Break, ZERO Ask teacher, ZERO Next activity
+    const stoppedOpenHtml = renderToStaticMarkup(
+      createElement(SessionStoppedView, {
+        data: makeSaved('ended_early') as never,
+        attemptId: 'att-1',
+        local: makeLocal([activities[0], activities[1]]),
+        copy: en,
+        activeHelpRequest: {
+          helpRequestId: 'h-stop',
+          classroomDeviceId: 'd-1',
+          deviceLabel: 'Tablet 1',
+          contextId: 'ctx-1',
+          studentId: 's-1',
+          studentAlias: 'Aina',
+          status: 'OPEN',
+          reason: 'session_stopped',
+          requestedAt: '2026-12-08T01:02:00Z',
+          acknowledgedAt: null,
+          resolvedAt: null,
+          studentResumedAt: null,
+        },
+      }),
+    );
+    expect(stoppedOpenHtml).toContain('>Practice stopped<');
+    expect(stoppedOpenHtml).toContain('Your teacher has been notified.');
+    expect(stoppedOpenHtml).toContain('Latihan dihentikan');
+    expect(stoppedOpenHtml).toContain('Guru anda telah dimaklumkan.');
+    expect(stoppedOpenHtml).not.toContain('Next activity');
+    expect(stoppedOpenHtml).not.toContain('Ask teacher');
+    expect(stoppedOpenHtml).not.toContain('Break');
   });
 });

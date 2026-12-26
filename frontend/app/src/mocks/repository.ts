@@ -66,6 +66,7 @@ const VALID_HELP_REASONS = new Set<HelpRequest['reason']>([
   'result',
   'all_ended',
   'recovery',
+  'session_stopped',
 ]);
 
 function defaultDisplayName(username: string): string {
@@ -201,6 +202,7 @@ type StoredHelpRequest = {
   requestedAt: string;
   acknowledgedAt: string | null;
   resolvedAt: string | null;
+  studentResumedAt: string | null;
 };
 
 type TabSessionEnvelope = {
@@ -700,6 +702,7 @@ export class MockRepository {
       requestedAt: help.requestedAt,
       acknowledgedAt: help.acknowledgedAt,
       resolvedAt: help.resolvedAt,
+      studentResumedAt: help.studentResumedAt ?? null,
     };
   }
 
@@ -2100,7 +2103,7 @@ export class MockRepository {
     const stamp = new Date().toISOString();
     device.lastSeenAt = stamp;
     let active = this.activeHelpOnDevice(device.classroomDeviceId);
-    const createdNew = !active;
+    let shouldBroadcast = false;
     if (!active) {
       const helpRequestId = crypto.randomUUID();
       active = {
@@ -2114,8 +2117,41 @@ export class MockRepository {
         requestedAt: stamp,
         acknowledgedAt: null,
         resolvedAt: null,
+        studentResumedAt: null,
       };
       this.state.helpRequests[helpRequestId] = active;
+      shouldBroadcast = true;
+    } else if (reason === 'session_stopped') {
+      if (active.reason !== 'session_stopped' || active.studentResumedAt !== null) {
+        active.status = 'OPEN';
+        active.reason = 'session_stopped';
+        active.requestedAt = stamp;
+        active.acknowledgedAt = null;
+        active.resolvedAt = null;
+        active.studentResumedAt = null;
+        shouldBroadcast = true;
+      }
+    } else if (reason === 'all_ended') {
+      if (
+        active.reason !== 'session_stopped' &&
+        (active.reason !== 'all_ended' || active.studentResumedAt !== null)
+      ) {
+        active.status = 'OPEN';
+        active.reason = 'all_ended';
+        active.requestedAt = stamp;
+        active.acknowledgedAt = null;
+        active.resolvedAt = null;
+        active.studentResumedAt = null;
+        shouldBroadcast = true;
+      }
+    } else if (active.studentResumedAt !== null) {
+      active.status = 'OPEN';
+      active.reason = reason;
+      active.requestedAt = stamp;
+      active.acknowledgedAt = null;
+      active.resolvedAt = null;
+      active.studentResumedAt = null;
+      shouldBroadcast = true;
     }
 
     const alias = this.studentAliasForContextOrId(
@@ -2124,7 +2160,7 @@ export class MockRepository {
       active.contextId,
     );
     const helpView = this.presentHelpRequest(active, device.label, alias);
-    if (createdNew) {
+    if (shouldBroadcast) {
       this.broadcastToTeacher(
         device.ownerTeacherId,
         'help_requested',
@@ -2143,15 +2179,21 @@ export class MockRepository {
     const device = this.kioskDevice();
     const stamp = new Date().toISOString();
     device.lastSeenAt = stamp;
-    const resolved = this.resolveActiveHelpOnDevice(device.classroomDeviceId, stamp);
-    if (resolved) {
+    const active = this.activeHelpOnDevice(device.classroomDeviceId);
+    if (active && !active.studentResumedAt) {
+      active.studentResumedAt = stamp;
+      const alias = this.studentAliasForContextOrId(
+        device.ownerTeacherId,
+        active.studentId,
+        active.contextId,
+      );
       this.broadcastToTeacher(
         device.ownerTeacherId,
-        'help_resolved',
+        'help_updated',
         {
           classroomDeviceId: device.classroomDeviceId,
-          contextId: resolved.contextId,
-          helpRequest: this.presentHelpRequest(resolved, device.label, null),
+          contextId: active.contextId,
+          helpRequest: this.presentHelpRequest(active, device.label, alias),
         },
         stamp,
       );

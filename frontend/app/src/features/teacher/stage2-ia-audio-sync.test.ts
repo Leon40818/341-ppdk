@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeviceSyncStatus } from '../../components/DeviceSyncStatus';
 import { QuickActivityPreview } from '../../components/QuickActivityPreview';
 import { ReportMetrics } from '../../components/ReportMetrics';
+import { SegmentedToggle } from '../../components/primitives/SegmentedToggle';
 import { TeacherShell } from '../../components/TeacherShell';
 import { KioskAskTeacherCard } from '../learning/KioskChrome';
 import { LearningStage, LearningSupports } from '../learning/LearningStage';
@@ -140,6 +141,41 @@ describe('Stage 2 Two-Column IA, Unified Sync, Preview Bar, Auto-Audio Speaker, 
     expect(supportsHtml).toContain('>Help<');
     expect(supportsHtml).toContain('>Break<');
     expect(supportsHtml).not.toContain('Replay');
+    expect(supportsHtml).not.toContain('Ask teacher');
+
+    const fourButtonHtml = renderToStaticMarkup(
+      createElement(LearningSupports, {
+        copy: ms.supports,
+        skipLabel: ms.attempt.skipQuestion,
+        onHelp: vi.fn(),
+        onAskTeacher: vi.fn(),
+        onBreak: vi.fn(),
+        onSkip: vi.fn(),
+      }),
+    );
+    expect(fourButtonHtml).toContain('learner-support--four');
+    expect(fourButtonHtml).toContain('learner-support-teacher');
+    expect(fourButtonHtml).toContain('>Minta bantuan<');
+    expect(fourButtonHtml).toContain('>Minta bantuan guru<');
+    expect(fourButtonHtml).toContain('>Rehat<');
+    expect(fourButtonHtml).toContain('>Langkau soalan ini<');
+
+    const sliderHtml = renderToStaticMarkup(
+      createElement(SegmentedToggle<'2' | '3'>, {
+        ariaLabel: 'Preview choices',
+        value: '2',
+        options: [
+          { value: '2', label: '2', ariaLabel: 'Preview with 2 choices' },
+          { value: '3', label: '3', ariaLabel: 'Preview with 3 choices' },
+        ],
+        onChange: vi.fn(),
+      }),
+    );
+    expect(sliderHtml).toContain('role="group"');
+    expect(sliderHtml).toContain('aria-label="Preview choices"');
+    expect(sliderHtml).toContain('--segmented-index:0');
+    expect(sliderHtml).toContain('segmented-slider-thumb');
+    expect(sliderHtml).toContain('aria-pressed="true"');
   });
 
   it('QuickContent, DetailContent, DeviceSyncStatus, QuickActivityPreview & shell strip defensive jargon (#9, #11, #15, #16)', () => {

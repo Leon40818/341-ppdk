@@ -14,7 +14,15 @@ import { subscribeClassroomStream } from '../../api/sse';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { Notice } from '../../components/ui';
-import { probeStorage, readLocal, saveLocal, type LocalContext } from '../../storage/database';
+import {
+  allLocal,
+  probeStorage,
+  readLocal,
+  saveLocal,
+  type LocalContext,
+} from '../../storage/database';
+import type { Draft } from './draft';
+import { findStoppedSessionDraft } from './plan';
 import { acquireLearningLock, releaseLearningLock } from '../../storage/learning-lock';
 import { prepareResources } from '../../storage/resources';
 import { prepareUiAssets } from '../../storage/ui-assets';
@@ -30,7 +38,7 @@ import { useOnline } from '../../routes/useOnline';
 import { resolveBundleLocale } from './learner-copy';
 import { LearnerPlan } from './LearnerPlan';
 import { LearningAttempt } from './LearningAttempt';
-import { LearningResult } from './LearningResult';
+import { LearningResult, SessionStoppedFallbackView } from './LearningResult';
 import { PairDevice } from './PairDevice';
 import { KioskAskTeacherCard, KioskCornerBadge, KioskStandby } from './KioskChrome';
 import {
@@ -261,6 +269,7 @@ function KioskLearnerWorkspace({
     error?: Error;
   }>({ contextId: session.contextId ?? null, loading: Boolean(session.contextId) });
   const [childTelemetry, setChildTelemetry] = useState<TelemetrySnapshotInput>();
+  const [stoppedAttemptId, setStoppedAttemptId] = useState<string | null>(null);
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -521,6 +530,39 @@ function KioskLearnerWorkspace({
     loadActiveContext(activeContextId);
   }, [activeContextId, loadActiveContext]);
 
+  // Hard session-stop lock: track any terminal STOPPED draft in the active context across storage commits & back/refresh
+  useEffect(() => {
+    if (!activeContextId) {
+      setStoppedAttemptId(null);
+      return;
+    }
+    let alive = true;
+    const scanStopped = () => {
+      void allLocal<Draft>('draft:')
+        .then((drafts) => {
+          if (!alive) return;
+          const stopped = findStoppedSessionDraft(activeContextId, drafts);
+          setStoppedAttemptId(stopped ? stopped.envelope.attemptId : null);
+        })
+        .catch(() => undefined);
+    };
+    scanStopped();
+    const onStorage = (event: Event) => {
+      const keys = (event as CustomEvent<unknown>).detail;
+      if (
+        Array.isArray(keys) &&
+        keys.some((k) => typeof k === 'string' && k.startsWith('draft:'))
+      ) {
+        scanStopped();
+      }
+    };
+    addEventListener('ppdk-storage', onStorage);
+    return () => {
+      alive = false;
+      removeEventListener('ppdk-storage', onStorage);
+    };
+  }, [activeContextId]);
+
   useEffect(
     () => () => {
       releaseLearningLock('learning');
@@ -565,12 +607,48 @@ function KioskLearnerWorkspace({
     [handleUnpaired, helpBusy, touchInteraction],
   );
 
+  const notifySessionStopped = useCallback(async (): Promise<HelpRequest | null> => {
+    touchInteraction();
+    try {
+      const created = await api.requestKioskHelp({ reason: 'session_stopped' });
+      setHelpRequest(created);
+      return created;
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+        await handleUnpaired();
+        return null;
+      }
+      throw e;
+    }
+  }, [handleUnpaired, touchInteraction]);
+
+  const notifySessionAllDone = useCallback(async (): Promise<HelpRequest | null> => {
+    touchInteraction();
+    try {
+      const created = await api.requestKioskHelp({ reason: 'all_ended' });
+      setHelpRequest(created);
+      return created;
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+        await handleUnpaired();
+        return null;
+      }
+      throw e;
+    }
+  }, [handleUnpaired, touchInteraction]);
+
+  const triggerSyncNow = useCallback(() => {
+    if (!navigator.onLine) return;
+    void syncQueue(sessionRef.current).catch(() => undefined);
+  }, []);
+
   const cancelAskTeacher = useCallback(async () => {
     if (helpBusy) return;
     touchInteraction();
     setHelpBusy(true);
     setHelpError('');
     const currentAttemptMatch = path.match(/^\/learn\/attempt\/([^/?]+)/);
+    const resumedStamp = new Date().toISOString();
     try {
       if (navigator.onLine) {
         await api.cancelKioskHelp();
@@ -578,7 +656,9 @@ function KioskLearnerWorkspace({
       if (currentAttemptMatch) {
         markResumedAttempt(currentAttemptMatch[1]);
       }
-      setHelpRequest(null);
+      setHelpRequest((prev) =>
+        prev ? { ...prev, studentResumedAt: prev.studentResumedAt ?? resumedStamp } : null,
+      );
     } catch (e) {
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
         await handleUnpaired();
@@ -588,16 +668,44 @@ function KioskLearnerWorkspace({
       if (currentAttemptMatch) {
         markResumedAttempt(currentAttemptMatch[1]);
       }
-      setHelpRequest(null);
+      setHelpRequest((prev) =>
+        prev ? { ...prev, studentResumedAt: prev.studentResumedAt ?? resumedStamp } : null,
+      );
     } finally {
       setHelpBusy(false);
     }
   }, [handleUnpaired, helpBusy, path, touchInteraction]);
 
+  const isAskTeacherOverlayOpen = Boolean(
+    helpRequest &&
+    helpRequest.status !== 'RESOLVED' &&
+    !helpRequest.studentResumedAt &&
+    helpRequest.reason !== 'session_stopped' &&
+    helpRequest.reason !== 'all_ended',
+  );
+
+  const isServerSessionStopped = Boolean(
+    activeContextId &&
+    helpRequest &&
+    helpRequest.status !== 'RESOLVED' &&
+    helpRequest.reason === 'session_stopped' &&
+    (!helpRequest.contextId || helpRequest.contextId === activeContextId),
+  );
+  const isSessionStopped = Boolean(stoppedAttemptId) || isServerSessionStopped;
+
+  // Normalize URL back to the stopped result if browser history or manual navigation tries to re-enter /learn or /learn/attempt/*
+  useEffect(() => {
+    if (!localState.data || releaseRequested || !stoppedAttemptId) return;
+    const expectedPath = '/learn/result/' + stoppedAttemptId;
+    if (path.split('?')[0] !== expectedPath) {
+      navigate(expectedPath, true);
+    }
+  }, [localState.data, path, releaseRequested, stoppedAttemptId]);
+
   const effectiveTelemetry = useMemo<TelemetrySnapshotInput>(() => {
     if (!activeContextId) {
       return {
-        screen: helpRequest ? 'ASKING_TEACHER' : 'STANDBY',
+        screen: isAskTeacherOverlayOpen ? 'ASKING_TEACHER' : 'STANDBY',
         contextId: null,
         activityId: null,
         activityVersion: null,
@@ -612,7 +720,7 @@ function KioskLearnerWorkspace({
     }
     if (localState.loading || !localState.data) {
       return {
-        screen: helpRequest ? 'ASKING_TEACHER' : 'PREPARING',
+        screen: isAskTeacherOverlayOpen ? 'ASKING_TEACHER' : 'PREPARING',
         contextId: activeContextId,
         activityId: null,
         activityVersion: null,
@@ -641,14 +749,20 @@ function KioskLearnerWorkspace({
             planActivityStates: null,
             resultSummary: null,
           };
-    if (helpRequest) {
+    if (isAskTeacherOverlayOpen) {
       return {
         ...base,
         screen: 'ASKING_TEACHER',
       };
     }
     return base;
-  }, [activeContextId, childTelemetry, helpRequest, localState.data, localState.loading]);
+  }, [
+    activeContextId,
+    childTelemetry,
+    isAskTeacherOverlayOpen,
+    localState.data,
+    localState.loading,
+  ]);
 
   useKioskTelemetry({
     enabled: true,
@@ -676,7 +790,7 @@ function KioskLearnerWorkspace({
 
   const activeLocale = resolveBundleLocale(localState.data?.bundle);
 
-  if (helpRequest) {
+  if (isAskTeacherOverlayOpen && helpRequest) {
     return (
       <PageFrame className="learner-main" lang={activeLocale === 'ms' ? 'ms' : undefined}>
         {cornerChrome}
@@ -749,6 +863,35 @@ function KioskLearnerWorkspace({
     );
   }
 
+  if (isSessionStopped && !releaseRequested) {
+    if (stoppedAttemptId) {
+      return (
+        <LearningResult
+          key={stoppedAttemptId}
+          attemptId={stoppedAttemptId}
+          local={localState.data}
+          topChrome={cornerChrome}
+          activeHelpRequest={helpRequest}
+          releaseRequested={releaseRequested}
+          onAskTeacher={askTeacher}
+          onNotifySessionStopped={notifySessionStopped}
+          onNotifySessionDone={notifySessionAllDone}
+          onSyncNow={triggerSyncNow}
+          onTelemetry={handleChildTelemetry}
+        />
+      );
+    }
+    return (
+      <SessionStoppedFallbackView
+        local={localState.data}
+        topChrome={cornerChrome}
+        activeHelpRequest={helpRequest}
+        releaseRequested={releaseRequested}
+        onTelemetry={handleChildTelemetry}
+      />
+    );
+  }
+
   const attemptMatch = path.match(/^\/learn\/attempt\/([^/?]+)/);
   const resultMatch = path.match(/^\/learn\/result\/([^/?]+)/);
 
@@ -771,7 +914,12 @@ function KioskLearnerWorkspace({
         attemptId={resultMatch[1]}
         local={localState.data}
         topChrome={cornerChrome}
+        activeHelpRequest={helpRequest}
+        releaseRequested={releaseRequested}
         onAskTeacher={askTeacher}
+        onNotifySessionStopped={notifySessionStopped}
+        onNotifySessionDone={notifySessionAllDone}
+        onSyncNow={triggerSyncNow}
         onTelemetry={handleChildTelemetry}
       />
     );
@@ -780,7 +928,9 @@ function KioskLearnerWorkspace({
     <LearnerPlan
       local={localState.data}
       topChrome={cornerChrome}
+      activeHelpRequest={helpRequest}
       onAskTeacher={askTeacher}
+      onNotifySessionDone={notifySessionAllDone}
       onTelemetry={handleChildTelemetry}
     />
   );

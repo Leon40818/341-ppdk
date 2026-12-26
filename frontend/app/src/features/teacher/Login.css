@@ -31,9 +31,11 @@
 .login-form h1 {
   margin-bottom: var(--space-8);
   text-align: center;
+  text-wrap: balance;
 }
 .login-form > .muted {
   text-align: center;
+  text-wrap: balance;
 }
 .login-form form {
   margin-top: 28px;
@@ -46,10 +48,27 @@
   color: var(--muted);
   margin-top: var(--space-16);
 }
-.login-switch {
+.auth-switch-group {
   margin-top: var(--space-24);
+  padding-top: var(--space-16);
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: var(--space-8);
   text-align: center;
-  font-size: 0.9375rem;
+}
+.login-switch {
+  margin: 0;
+  text-align: center;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--muted);
+  text-wrap: balance;
+}
+.login-switch + .login-switch {
+  margin-top: 0;
+}
+.login-switch a {
+  font-weight: 600;
 }
 .field-hint {
   font-size: 0.875rem;

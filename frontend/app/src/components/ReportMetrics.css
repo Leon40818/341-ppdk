@@ -1,5 +1,5 @@
 .planned-session-banner {
-  margin: var(--space-24) 0;
+  margin: 0 0 var(--space-16);
 }
 .planned-session-header {
   display: flex;
@@ -43,7 +43,7 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-16);
-  margin: var(--space-24) 0;
+  margin: 0 0 var(--space-24);
 }
 .metric {
   min-width: 0;
@@ -163,7 +163,20 @@
   font-variant-numeric: tabular-nums;
 }
 .summary-status {
-  min-height: 24px;
+  margin: 0 0 var(--space-12);
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.summary-status:empty {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
 }
 @media (max-width: 1023px) {
   .metrics-grid {

@@ -57,8 +57,8 @@ if (
   throw Error('Live precache-manifest.json does not match emitted assets.');
 const jsGzipBytes = size('.js');
 const cssGzipBytes = size('.css');
-// Includes the lazy-loaded ReportCharts (recharts) async analytics chunk while keeping entryJs tight.
-if (entryJsGzipBytes > 120 * 1024 || jsGzipBytes > 340 * 1024 || cssGzipBytes > 50 * 1024)
+// Includes lazy-loaded ReportCharts (recharts) and Classroom v2.1 FSM/WebAudio/HelpDock/Canvas chunks while keeping entryJs tight.
+if (entryJsGzipBytes > 120 * 1024 || jsGzipBytes > 360 * 1024 || cssGzipBytes > 50 * 1024)
   throw Error('Live bundle exceeds existing gzip limits.');
 console.log(
   JSON.stringify({

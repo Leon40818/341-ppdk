@@ -4,7 +4,10 @@ import { PauseStopGate, type PausePanel } from '../../components/PauseStopGate';
 import { Button } from '../../components/Button';
 import { Notice } from '../../components/ui';
 import type { DTO } from '../../api/types';
-import type { LocalContext } from '../../storage/database';
+import { useQuery } from '../../api/useQuery';
+import { allLocal, type LocalContext } from '../../storage/database';
+import type { Draft } from './draft';
+import { buildPlanActivityStates } from './plan-states';
 import { LearningStage, LearningSupports, resolveEffectiveHelpStep } from './LearningStage';
 import { learnerCopy, resolveBundleLocale } from './learner-copy';
 import { useLearning } from './useLearning';
@@ -36,6 +39,13 @@ export function LearningAttempt({
   const learning = useLearning(attemptId, local, onAskTeacher);
   const online = useOnline();
   const [panel, setPanel] = useState<PausePanel>('pause');
+  const contextDrafts = useQuery(
+    'attempt-plan:' + local.info.contextId + ':' + attemptId,
+    async () =>
+      (await allLocal<Draft>('draft:')).filter(
+        (entry) => entry.envelope.contextId === local.info.contextId,
+      ),
+  );
   const { draft, item, activity, outcome } = learning;
   const disabled = learning.busy || !!learning.error;
   let focusTarget: 'terminal' | 'demonstrated' | undefined;
@@ -49,10 +59,8 @@ export function LearningAttempt({
   const lastFocusedErrorSeq = useRef(0);
   const saveErrorBodyId = useId();
   useEffect(() => {
-    if (learning.error) return;
-    document
-      .querySelector<HTMLElement>(draft?.paused ? '.pause-gate h1' : '.learner-instruction')
-      ?.focus();
+    if (learning.error || draft?.paused) return;
+    document.querySelector<HTMLElement>('.learner-instruction')?.focus();
   }, [draft?.index, draft?.paused, learning.error]);
   useEffect(() => {
     if (!learning.error) {
@@ -99,6 +107,14 @@ export function LearningAttempt({
     if (learning.block === 'budget') blockReason = 'BUDGET';
     else if (learning.block === 'resource') blockReason = 'RESOURCE';
 
+    const mergedDrafts = [
+      ...(contextDrafts.data ?? []).filter(
+        (entry) => entry.envelope.attemptId !== draft.envelope.attemptId,
+      ),
+      draft,
+    ];
+    const planActivityStates = buildPlanActivityStates(local.bundle, mergedDrafts);
+
     onTelemetry({
       screen: draft.paused && !draft.terminal ? 'BREAK' : 'ATTEMPT',
       contextId: local.info.contextId,
@@ -120,11 +136,12 @@ export function LearningAttempt({
         soundEnabled: Boolean(learning.sound.enabled && learning.sound.ready),
         paused: draft.paused,
       },
-      planActivityStates: null,
+      planActivityStates,
       resultSummary: null,
     });
   }, [
     activity,
+    contextDrafts.data,
     draft,
     effectiveHelpStep,
     item,
@@ -132,6 +149,7 @@ export function LearningAttempt({
     learning.sound.enabled,
     learning.sound.ready,
     learning.terminal,
+    local.bundle,
     local.info.contextId,
     onTelemetry,
     outcome,
@@ -160,30 +178,55 @@ export function LearningAttempt({
   const feedbackSeq = draft.envelope.items[draft.index].events.filter(
     (entry) => entry.kind === 'ANSWER',
   ).length;
+  const isPauseModalOpen = draft.paused && !draft.terminal;
+  const saveErrorNotice = learning.error ? (
+    <Notice
+      title={copy.attempt.notSavedYet}
+      tone="warning"
+      live="alert"
+      action={
+        <Button
+          ref={retrySaveRef}
+          learner
+          data-retry-save
+          disabled={learning.busy}
+          pending={learning.busy}
+          aria-describedby={saveErrorBodyId}
+          onClick={learning.retry}
+        >
+          {copy.attempt.retrySave}
+        </Button>
+      }
+    >
+      <span id={saveErrorBodyId}>{copy.attempt.saveErrorBody}</span>
+    </Notice>
+  ) : null;
+  const resourceBlockNotice = learning.block ? (
+    <Notice
+      title={copy.attempt.adultCanHelp}
+      tone="warning"
+      live="alert"
+      action={
+        learning.block === 'resource' ? (
+          <Button learner onClick={() => void learning.retryResources()}>
+            {copy.attempt.checkPicturesAgain}
+          </Button>
+        ) : undefined
+      }
+    >
+      {copy.attempt.adultCanHelpBody}
+    </Notice>
+  ) : null;
+  const pauseModalNotice =
+    saveErrorNotice || resourceBlockNotice ? (
+      <>
+        {saveErrorNotice}
+        {resourceBlockNotice}
+      </>
+    ) : null;
   const notices = (
     <>
-      {learning.error && (
-        <Notice
-          title={copy.attempt.notSavedYet}
-          tone="warning"
-          live="alert"
-          action={
-            <Button
-              ref={retrySaveRef}
-              learner
-              data-retry-save
-              disabled={learning.busy}
-              pending={learning.busy}
-              aria-describedby={saveErrorBodyId}
-              onClick={learning.retry}
-            >
-              {copy.attempt.retrySave}
-            </Button>
-          }
-        >
-          <span id={saveErrorBodyId}>{copy.attempt.saveErrorBody}</span>
-        </Notice>
-      )}
+      {!isPauseModalOpen && saveErrorNotice}
       {learning.audioError && (
         <Notice title={copy.attempt.soundUnavailable} tone="neutral" live="status">
           {learning.audioError}
@@ -194,22 +237,7 @@ export function LearningAttempt({
           {learning.teacherError} {copy.attempt.askTeacherRetrySuffix}
         </Notice>
       )}
-      {learning.block && (
-        <Notice
-          title={copy.attempt.adultCanHelp}
-          tone="warning"
-          live="alert"
-          action={
-            learning.block === 'resource' ? (
-              <Button learner onClick={() => void learning.retryResources()}>
-                {copy.attempt.checkPicturesAgain}
-              </Button>
-            ) : undefined
-          }
-        >
-          {copy.attempt.adultCanHelpBody}
-        </Notice>
-      )}
+      {!isPauseModalOpen && resourceBlockNotice}
     </>
   );
   return (
@@ -236,78 +264,81 @@ export function LearningAttempt({
         />
       </div>
       {notices}
-      {draft.paused && !draft.terminal ? (
+      <LearningStage
+        key={learning.resourceRevision}
+        onResourceFailure={learning.resourceFailure}
+        item={item}
+        itemIndex={draft.index}
+        displaySeed={`${local.info.contextId}:${activity.id}`}
+        optionCount={local.bundle.settings.optionCount}
+        selected={draft.selected}
+        order={draft.order}
+        hinted={outcome.hinted}
+        demonstrated={outcome.demonstrated}
+        helpStep={effectiveHelpStep}
+        terminal={learning.terminal}
+        locked={disabled || isPauseModalOpen}
+        feedback={feedback}
+        feedbackSeq={feedbackSeq}
+        copy={copy.stage}
+        sound={learning.sound.enabled && learning.sound.ready}
+        soundBusy={learning.sound.busy}
+        isPlaying={learning.sound.isPlaying}
+        replayLabel={copy.supports.replay}
+        onReplay={() => void learning.replay()}
+        onMutedReplay={() => learning.sound.remindMuted()}
+        onChoose={learning.choose}
+        onUndo={learning.undo}
+        onCheck={() =>
+          learning.event({
+            kind: 'ANSWER',
+            answer: { type: 'ORDER_STEPS', orderedCardIds: draft.order },
+          })
+        }
+        onExampleDone={() => learning.event({ kind: 'DEMO_COMPLETED' })}
+      />
+      <div className="learning-advance">
+        {learning.terminal && (
+          <Button learner disabled={disabled || isPauseModalOpen} onClick={learning.next}>
+            {draft.index === activity.itemCount - 1
+              ? copy.attempt.finishActivity
+              : copy.attempt.continueLabel}
+          </Button>
+        )}
+      </div>
+      <LearningSupports
+        helpStep={effectiveHelpStep}
+        disabled={disabled || learning.terminal || isPauseModalOpen}
+        breakDisabled={disabled || isPauseModalOpen}
+        askTeacherDisabled={disabled || !online || isPauseModalOpen}
+        skipDisabled={disabled || learning.terminal || isPauseModalOpen}
+        askTeacherLabel={copy.supports.askTeacher}
+        skipLabel={copy.attempt.skipQuestion}
+        copy={copy.supports}
+        onHelp={() => void learning.help()}
+        onAskTeacher={onAskTeacher ? () => void learning.teacher() : undefined}
+        onBreak={() => {
+          setPanel('pause');
+          learning.pause();
+        }}
+        onSkip={() => learning.event({ kind: 'SKIP' })}
+      />
+      {isPauseModalOpen && (
         <PauseStopGate
+          modal
+          showAskTeacher={false}
           activity={activity}
           panel={panel}
           disabled={disabled}
           continueDisabled={!!learning.block}
           online={online}
           copy={copy.pause}
+          notice={pauseModalNotice}
           onPanel={setPanel}
           onContinue={learning.resume}
+          onDismiss={learning.resume}
           onStop={learning.stop}
-          onTeacher={() => void learning.teacher()}
         />
-      ) : (
-        <>
-          <LearningStage
-            key={learning.resourceRevision}
-            onResourceFailure={learning.resourceFailure}
-            item={item}
-            itemIndex={draft.index}
-            displaySeed={`${local.info.contextId}:${activity.id}`}
-            optionCount={local.bundle.settings.optionCount}
-            selected={draft.selected}
-            order={draft.order}
-            hinted={outcome.hinted}
-            demonstrated={outcome.demonstrated}
-            helpStep={effectiveHelpStep}
-            terminal={learning.terminal}
-            locked={disabled}
-            feedback={feedback}
-            feedbackSeq={feedbackSeq}
-            copy={copy.stage}
-            sound={learning.sound.enabled && learning.sound.ready}
-            soundBusy={learning.sound.busy}
-            isPlaying={learning.sound.isPlaying}
-            replayLabel={copy.supports.replay}
-            onReplay={() => void learning.replay()}
-            onMutedReplay={() => learning.sound.remindMuted()}
-            onChoose={learning.choose}
-            onUndo={learning.undo}
-            onCheck={() =>
-              learning.event({
-                kind: 'ANSWER',
-                answer: { type: 'ORDER_STEPS', orderedCardIds: draft.order },
-              })
-            }
-            onExampleDone={() => learning.event({ kind: 'DEMO_COMPLETED' })}
-          />
-          <div className="learning-advance">
-            {learning.terminal && (
-              <Button learner disabled={disabled} onClick={learning.next}>
-                {draft.index === activity.itemCount - 1
-                  ? copy.attempt.finishActivity
-                  : copy.attempt.continueLabel}
-              </Button>
-            )}
-          </div>
-          <LearningSupports
-            helpStep={effectiveHelpStep}
-            disabled={disabled || learning.terminal}
-            breakDisabled={disabled}
-            skipDisabled={disabled || learning.terminal}
-            skipLabel={copy.attempt.skipQuestion}
-            copy={copy.supports}
-            onHelp={() => void learning.help()}
-            onBreak={() => {
-              setPanel('pause');
-              learning.pause();
-            }}
-            onSkip={() => learning.event({ kind: 'SKIP' })}
-          />
-        </>
       )}
       <p className="learning-save-status">{saveStatus}</p>
       {!online && <p className="muted">{copy.attempt.offlineNote}</p>}

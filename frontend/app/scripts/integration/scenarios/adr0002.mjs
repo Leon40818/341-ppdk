@@ -517,9 +517,8 @@ async function testBmJourneyProgressAndAdultHelp(h) {
     await kPage.getByRole('button', { name: 'Selesai contoh', exact: true }).click();
     await kPage.getByRole('button', { name: 'Teruskan', exact: true }).click();
 
-    // Question 3 -> Break -> distraction-free bilingual Ask teacher (zero password input!) -> Teacher Acknowledge -> Continue learning
+    // Question 3 -> 1-tap distraction-free bilingual Ask teacher (zero password input!) -> Teacher Acknowledge -> Continue learning
     await expect(kPage.getByText('Soalan 3 daripada 3', { exact: true })).toBeVisible();
-    await kPage.getByRole('button', { name: 'Rehat', exact: true }).click();
     await kPage.getByRole('button', { name: 'Minta bantuan guru', exact: true }).click();
     const askCard = kPage.getByTestId('kiosk-ask-teacher-card');
     await expect(askCard).toBeVisible();

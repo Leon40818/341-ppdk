@@ -5,12 +5,13 @@ let gateOpen = false;
 let expectedController: ServiceWorker | null = null;
 let validationGeneration = 0;
 let problem = 'The service connection is not ready.';
+let pendingUpdate = '';
 setApiTransportGuard(() => {
   if (!gateOpen || navigator.serviceWorker.controller !== expectedController)
     throw new Error(problem);
 });
 export function runtimeStatus() {
-  return { ready: gateOpen, message: problem };
+  return { ready: gateOpen, message: problem, updateMessage: pendingUpdate };
 }
 export function assertOfflineReady() {
   if (!gateOpen || !expectedController || navigator.serviceWorker.controller !== expectedController)
@@ -210,6 +211,7 @@ export async function startRuntime() {
       });
     }
     let active: ServiceWorker;
+    let updateNotice = '';
     const waiting = legacy ? await candidateForLegacy(registration) : registration.waiting;
     if (waiting) {
       await waitState(waiting, 'installed');
@@ -217,12 +219,21 @@ export async function startRuntime() {
         throw new Error('The worker update is not waiting safely.');
       await identify(waiting);
       const result = await message(waiting, 'PPDK_ACTIVATE_IF_SOLE');
-      if (!result.allowed)
-        throw new Error(
-          'An update is waiting while another page is open. Keep that page and finish its work before reopening.',
-        );
-      await waitState(waiting, 'activated');
-      active = waiting;
+      if (!result.allowed) {
+        if (!legacy && !isMock && registration.active) {
+          // Live multi-tab coexistence: keep verified active worker running while update waits.
+          updateNotice =
+            'An update is waiting while another page is open. Keep that page and finish its work before reopening.';
+          active = registration.active;
+        } else {
+          throw new Error(
+            'An update is waiting while another page is open. Keep that page and finish its work before reopening.',
+          );
+        }
+      } else {
+        await waitState(waiting, 'activated');
+        active = waiting;
+      }
     } else {
       const initial = registration.active ?? registration.installing;
       if (!initial) throw new Error('The offline worker did not install.');
@@ -246,6 +257,7 @@ export async function startRuntime() {
     localStorage.setItem('ppdk.origin-binding.v2', binding);
     gateOpen = true;
     problem = '';
+    pendingUpdate = updateNotice;
     announce();
   });
 }

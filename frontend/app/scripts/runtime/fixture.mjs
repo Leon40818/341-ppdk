@@ -113,6 +113,14 @@ http
       );
       return;
     }
+    if (url.pathname === '/ppdk-live-worker.js' && mode === 'live') {
+      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' });
+      res.end(
+        fs.readFileSync(path.join(root, 'ppdk-live-worker.js'), 'utf8') +
+          `\n// fixture-revision ${workerRevision}\n`,
+      );
+      return;
+    }
     const file =
       fs.existsSync(requested) && fs.statSync(requested).isFile()
         ? requested

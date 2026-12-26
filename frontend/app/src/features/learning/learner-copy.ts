@@ -68,6 +68,7 @@ export type LearnerCopy = {
     resumeActivity: string;
     startActivity: string;
     allEnded: string;
+    allEndedNotified: string;
     teacherNext: string;
     orderAria: string;
     later: string;
@@ -91,11 +92,35 @@ export type LearnerCopy = {
     askTeacherToFinish: string;
     breakLabel: string;
     nextActivity: string;
+    backToActivities: string;
     nextLabel: (title: string) => string;
+    sessionProgress: (completed: number, total: number) => string;
+    allActivitiesDone: (total: number) => string;
     questionCount: (total: number) => string;
     skippedCount: (count: number) => string;
-    endedEarlyBody: string;
+    attemptedSummary: (attempted: number, total: number) => string;
+    stoppedHeading: string;
+    stoppedNotifiedSubtitle: string;
+    stoppedOfflineSubtitle: string;
+    stoppedNotifiedBody: string;
+    stoppedOfflineBody: string;
+    stoppedRetryNotice: string;
+    rewardHeadline: (kind: 'STAR' | 'LEAF') => string;
     rewardText: (kind: 'STAR' | 'LEAF', confirmed: boolean) => string;
+    effortHeadline: string;
+    effortBody: (
+      rewardKind: 'STAR' | 'LEAF',
+      resolved: number,
+      planned: number,
+      skipped: number,
+    ) => string;
+    allDoneNotifiedTitle: string;
+    allDoneNotifiedBody: string;
+    allDoneOfflineTitle: string;
+    allDoneOfflineBody: string;
+    submittedToTeacher: string;
+    submittingWork: string;
+    savedOfflinePill: string;
     confirmedWithService: string;
     savedOnDevice: string;
     askTeacherOnlineNote: string;
@@ -146,8 +171,9 @@ const EN_COPY: LearnerCopy = {
     questionCount: (total) => `${total} questions`,
     resumeActivity: 'Resume activity',
     startActivity: 'Start activity',
-    allEnded: 'All activities have ended',
-    teacherNext: 'Your teacher can help with what comes next.',
+    allEnded: 'All activities completed',
+    allEndedNotified: 'Your teacher has been notified that all activities are finished.',
+    teacherNext: 'Please wait calmly for your teacher.',
     orderAria: 'Your activity order',
     later: 'Later',
     inProgress: 'In progress',
@@ -170,12 +196,41 @@ const EN_COPY: LearnerCopy = {
     askTeacherToFinish: 'Ask teacher to finish',
     breakLabel: 'Break',
     nextActivity: 'Next activity',
+    backToActivities: 'Back to my activities',
     nextLabel: (title) => `Next: ${title}`,
+    sessionProgress: (completed, total) => `Activity ${completed} of ${total} completed`,
+    allActivitiesDone: (total) =>
+      total === 1 ? 'Activity completed!' : `All ${total} activities completed!`,
     questionCount: (total) => `${total} questions`,
     skippedCount: (count) => `${count} skipped`,
-    endedEarlyBody: 'Your teacher will help with what comes next.',
+    attemptedSummary: (attempted, total) =>
+      attempted > 0 ? `${attempted} of ${total} questions completed` : `${total} questions`,
+    stoppedHeading: 'Practice stopped',
+    stoppedNotifiedSubtitle: 'Your teacher has been notified.',
+    stoppedOfflineSubtitle: 'Saved on this device.',
+    stoppedNotifiedBody: 'Your progress is saved. Please wait calmly for your teacher.',
+    stoppedOfflineBody:
+      'Your practice has stopped and your work is saved on this device. Please let your teacher know.',
+    stoppedRetryNotice: 'Could not reach your teacher yet. Your work stays saved on this device.',
+    rewardHeadline: (kind) => (kind === 'STAR' ? 'You earned a Star!' : 'You earned a Leaf!'),
     rewardText: (kind, confirmed) =>
       `${kind === 'STAR' ? 'Star' : 'Leaf'} ${confirmed ? 'confirmed' : 'earned'}`,
+    effortHeadline: 'Nice effort!',
+    effortBody: (rewardKind, resolved, planned, skipped) => {
+      const rewardName = rewardKind === 'STAR' ? 'Star' : 'Leaf';
+      if (resolved > 0) {
+        return `You completed ${resolved} of ${planned} questions (${skipped} skipped). Finish every question without skipping next time to earn a ${rewardName}!`;
+      }
+      return `You skipped ${skipped} of ${planned} questions. Finish every question without skipping next time to earn a ${rewardName}!`;
+    },
+    allDoneNotifiedTitle: 'Your teacher has been notified.',
+    allDoneNotifiedBody:
+      'All activities are finished and your work is submitted. Please wait calmly for your teacher.',
+    allDoneOfflineTitle: 'All work saved on this device.',
+    allDoneOfflineBody: 'Please let your teacher know you have finished all activities.',
+    submittedToTeacher: 'Submitted to your teacher',
+    submittingWork: 'Submitting your work…',
+    savedOfflinePill: 'Saved on this device · Will submit when online',
     confirmedWithService: 'Confirmed with service',
     savedOnDevice: 'Saved on this device',
     askTeacherOnlineNote: 'Classroom Wi-Fi is needed to notify your teacher.',
@@ -222,18 +277,20 @@ const MS_COPY: LearnerCopy = {
     moreHelp: 'Lagi bantuan',
     helpShown: 'Bantuan ditunjukkan',
     breakLabel: 'Rehat',
+    askTeacher: 'Minta bantuan guru',
   },
   pause: {
     pauseTitle: 'Rehat sebentar',
     pauseBody: 'Ambil masa anda. Teruskan apabila sudah bersedia.',
-    stopTitle: 'Hentikan aktiviti ini?',
-    stopBody: 'Apa yang anda lakukan disimpan. Aktiviti ini akan tamat awal.',
+    stopTitle: 'Hentikan sesi latihan ini?',
+    stopBody:
+      'Hasil kerja yang selesai disimpan. Guru anda akan dimaklumkan untuk membantu anda menamatkan sesi.',
     teacherTitle: 'Minta bantuan guru anda',
     continueLearning: 'Teruskan belajar',
     askTeacher: 'Minta bantuan guru',
-    stopThisActivity: 'Hentikan aktiviti ini',
+    stopThisActivity: 'Hentikan latihan',
     keepLearning: 'Teruskan belajar',
-    stopActivity: 'Hentikan aktiviti',
+    stopActivity: 'Hentikan latihan',
     stayHere: 'Kekal di sini',
     onlineRequired:
       'Wi-Fi bilik darjah diperlukan untuk memaklumkan guru anda. Sesi ini kekal disimpan.',
@@ -275,8 +332,9 @@ const MS_COPY: LearnerCopy = {
     questionCount: (total) => `${total} soalan`,
     resumeActivity: 'Sambung aktiviti',
     startActivity: 'Mula aktiviti',
-    allEnded: 'Semua aktiviti telah tamat',
-    teacherNext: 'Guru anda boleh membantu untuk langkah seterusnya.',
+    allEnded: 'Semua aktiviti telah selesai',
+    allEndedNotified: 'Guru anda telah dimaklumkan bahawa semua aktiviti telah selesai.',
+    teacherNext: 'Sila tunggu guru anda dengan tenang.',
     orderAria: 'Urutan aktiviti anda',
     later: 'Nanti',
     inProgress: 'Sedang berjalan',
@@ -299,12 +357,42 @@ const MS_COPY: LearnerCopy = {
     askTeacherToFinish: 'Minta bantuan guru untuk tamatkan',
     breakLabel: 'Rehat',
     nextActivity: 'Aktiviti seterusnya',
+    backToActivities: 'Kembali ke aktiviti saya',
     nextLabel: (title) => `Seterusnya: ${title}`,
+    sessionProgress: (completed, total) => `Aktiviti ${completed} daripada ${total} selesai`,
+    allActivitiesDone: (total) =>
+      total === 1 ? 'Aktiviti selesai!' : `Semua ${total} aktiviti selesai!`,
     questionCount: (total) => `${total} soalan`,
     skippedCount: (count) => `${count} dilangkau`,
-    endedEarlyBody: 'Guru anda akan membantu untuk langkah seterusnya.',
+    attemptedSummary: (attempted, total) =>
+      attempted > 0 ? `${attempted} daripada ${total} soalan diselesaikan` : `${total} soalan`,
+    stoppedHeading: 'Latihan dihentikan',
+    stoppedNotifiedSubtitle: 'Guru anda telah dimaklumkan.',
+    stoppedOfflineSubtitle: 'Disimpan pada peranti ini.',
+    stoppedNotifiedBody: 'Kemajuan anda disimpan. Sila tunggu guru anda dengan tenang.',
+    stoppedOfflineBody:
+      'Latihan dihentikan dan hasil kerja disimpan pada peranti ini. Sila maklumkan guru anda.',
+    stoppedRetryNotice:
+      'Belum dapat memaklumkan guru. Hasil kerja anda kekal disimpan pada peranti ini.',
+    rewardHeadline: (kind) => (kind === 'STAR' ? 'Anda mendapat Bintang!' : 'Anda mendapat Daun!'),
     rewardText: (kind, confirmed) =>
       `${kind === 'STAR' ? 'Bintang' : 'Daun'} ${confirmed ? 'disahkan' : 'diperoleh'}`,
+    effortHeadline: 'Usaha yang baik!',
+    effortBody: (rewardKind, resolved, planned, skipped) => {
+      const rewardName = rewardKind === 'STAR' ? 'Bintang' : 'Daun';
+      if (resolved > 0) {
+        return `Anda menyelesaikan ${resolved} daripada ${planned} soalan (${skipped} dilangkau). Lengkapkan semua soalan tanpa melangkau lain kali untuk memperoleh ${rewardName}!`;
+      }
+      return `Anda melangkau ${skipped} daripada ${planned} soalan. Lengkapkan semua soalan tanpa melangkau lain kali untuk memperoleh ${rewardName}!`;
+    },
+    allDoneNotifiedTitle: 'Guru anda telah dimaklumkan.',
+    allDoneNotifiedBody:
+      'Semua aktiviti selesai dan hasil kerja anda telah dihantar. Sila tunggu guru anda dengan tenang.',
+    allDoneOfflineTitle: 'Semua hasil kerja disimpan pada peranti ini.',
+    allDoneOfflineBody: 'Sila maklumkan kepada guru anda bahawa semua aktiviti telah selesai.',
+    submittedToTeacher: 'Dihantar kepada guru anda',
+    submittingWork: 'Menghantar hasil kerja anda…',
+    savedOfflinePill: 'Disimpan pada peranti ini · Akan dihantar apabila dalam talian',
     confirmedWithService: 'Disahkan oleh perkhidmatan',
     savedOnDevice: 'Disimpan pada peranti ini',
     askTeacherOnlineNote: 'Wi-Fi bilik darjah diperlukan untuk memaklumkan guru anda.',

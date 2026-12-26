@@ -22,14 +22,14 @@ export type PauseGateCopy = {
 export const defaultPauseGateCopy: PauseGateCopy = {
   pauseTitle: 'Take a little break',
   pauseBody: 'Take your time. Continue when you are ready.',
-  stopTitle: 'Stop this activity?',
-  stopBody: 'What you did is kept. This activity will end early.',
+  stopTitle: 'Stop this practice session?',
+  stopBody: 'Your completed work is kept. Your teacher will be notified to help you finish.',
   teacherTitle: 'Ask your teacher for help',
   continueLearning: 'Continue learning',
   askTeacher: 'Ask teacher',
-  stopThisActivity: 'Stop this activity',
+  stopThisActivity: 'Stop practice',
   keepLearning: 'Keep learning',
-  stopActivity: 'Stop activity',
+  stopActivity: 'Stop practice',
   stayHere: 'Stay here',
   onlineRequired: 'Classroom Wi-Fi is needed to notify your teacher. Your work stays saved.',
 };
@@ -41,8 +41,9 @@ type Props = {
   onPanel: (panel: PausePanel) => void;
   onContinue: () => void;
   onStop: () => void;
-  onTeacher: () => void;
+  onTeacher?: () => void;
   modal?: boolean;
+  showAskTeacher?: boolean;
   onDismiss?: () => void;
   notice?: ReactNode;
   status?: string;
@@ -78,8 +79,10 @@ export function PauseStopGate(props: Props) {
     }
     const dialog = contentRef.current?.closest('dialog[open]');
     (
-      dialog?.querySelector<HTMLButtonElement>('[data-retry-save]') ??
-      dialog?.querySelector<HTMLButtonElement>('[data-safe]')
+      dialog?.querySelector<HTMLButtonElement>('[data-retry-save]:not([disabled])') ??
+      dialog?.querySelector<HTMLButtonElement>('[data-safe]:not([disabled])') ??
+      dialog?.querySelector<HTMLButtonElement>('.pause-gate-notice button:not([disabled])') ??
+      dialog?.querySelector<HTMLButtonElement>('.pause-gate-actions button:not([disabled])')
     )?.focus();
   }, [modal, panel]);
   useEffect(() => {
@@ -103,8 +106,11 @@ export function PauseStopGate(props: Props) {
         surfaceId={info.surface}
         busy={disabled}
         onClose={() => {
-          if (panel === 'pause') onDismiss?.();
-          else onPanel('pause');
+          if (panel === 'pause') {
+            if (!props.continueDisabled) onDismiss?.();
+          } else {
+            onPanel('pause');
+          }
         }}
       >
         <PauseContent {...props} copy={copy} contentRef={contentRef} />
@@ -129,6 +135,7 @@ function PauseContent({
       {!modal && (
         <PausePageIntro panel={panel} title={info.title} activity={activity} copy={copy} />
       )}
+      {modal && panel === 'pause' && copy.pauseBody && <p>{copy.pauseBody}</p>}
       {panel === 'stop' && <p>{copy.stopBody}</p>}
       {notice && <div className="pause-gate-notice">{notice}</div>}
       {status && <p role="status">{status}</p>}
@@ -162,12 +169,15 @@ function PauseActions({
   disabled,
   continueDisabled,
   online,
+  modal = false,
+  showAskTeacher,
   copy = defaultPauseGateCopy,
   onPanel,
   onContinue,
   onStop,
   onTeacher,
 }: Props) {
+  const renderAskTeacher = showAskTeacher ?? (!modal && Boolean(onTeacher));
   return (
     <div className="pause-gate-actions">
       {panel === 'pause' && (
@@ -175,13 +185,15 @@ function PauseActions({
           <Button learner data-safe disabled={disabled || continueDisabled} onClick={onContinue}>
             {copy.continueLearning}
           </Button>
-          <Button learner variant="secondary" disabled={disabled || !online} onClick={onTeacher}>
-            {copy.askTeacher}
-          </Button>
+          {renderAskTeacher && onTeacher && (
+            <Button learner variant="secondary" disabled={disabled || !online} onClick={onTeacher}>
+              {copy.askTeacher}
+            </Button>
+          )}
           <Button learner variant="quiet" disabled={disabled} onClick={() => onPanel('stop')}>
             {copy.stopThisActivity}
           </Button>
-          {!online && <p className="muted">{copy.onlineRequired}</p>}
+          {renderAskTeacher && !online && <p className="muted">{copy.onlineRequired}</p>}
         </>
       )}
       {panel === 'stop' && (
@@ -191,7 +203,7 @@ function PauseActions({
             variant="secondary"
             data-safe
             disabled={disabled}
-            onClick={() => onPanel('pause')}
+            onClick={() => (continueDisabled ? onPanel('pause') : onContinue())}
           >
             {copy.keepLearning}
           </Button>
@@ -200,7 +212,7 @@ function PauseActions({
           </Button>
         </>
       )}
-      {panel === 'teacher' && (
+      {panel === 'teacher' && onTeacher && (
         <>
           <Button
             learner

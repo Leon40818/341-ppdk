@@ -3,6 +3,7 @@ export { Notice } from './primitives/Notice';
 export { Panel } from './primitives/Panel';
 export { Dialog, Popover, AdaptivePopover } from './primitives/overlays';
 export { Pagination } from './primitives/Pagination';
+export { SegmentedToggle } from './primitives/SegmentedToggle';
 export { PasswordInput } from './primitives/PasswordInput';
 export { FieldValidationCallout } from './primitives/FieldValidationCallout';
 export { Avatar, Identity } from '../features/shared/Identity';

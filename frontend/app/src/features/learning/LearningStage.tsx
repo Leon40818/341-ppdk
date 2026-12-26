@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { DTO, Item } from '../../api/types';
 import { Button } from '../../components/Button';
-import { Icon, Notice } from '../../components/ui';
+import { Notice } from '../../components/ui';
 import { orderedDisplayChoices } from './display-order';
 import { CachedImage } from '../../media/CachedImage';
 import { splitInstructionKeyword } from './instruction-keyword';
@@ -40,6 +40,7 @@ export type SupportsCopy = {
   moreHelp: string;
   helpShown: string;
   breakLabel: string;
+  askTeacher?: string;
 };
 
 export const defaultStageCopy: StageCopy = {
@@ -76,6 +77,7 @@ export const defaultSupportsCopy: SupportsCopy = {
   moreHelp: 'More help',
   helpShown: 'Help shown',
   breakLabel: 'Break',
+  askTeacher: 'Ask teacher',
 };
 
 type Props = {
@@ -330,10 +332,14 @@ export function LearningStage(props: Props) {
   const speakerDisabled = Boolean(props.locked || props.terminal || props.soundBusy);
   const speakerAriaLabel = props.replayLabel ?? defaultSupportsCopy.replay;
   const handleReplayClick = props.sound ? props.onReplay : (props.onMutedReplay ?? props.onReplay);
+  const InstructionHeading = observerMode ? 'h2' : 'h1';
   const stageBody = (
     <>
       <div className="learner-instruction-row">
-        <h1 className="learner-instruction" tabIndex={observerMode ? undefined : -1}>
+        <InstructionHeading
+          className="learner-instruction"
+          tabIndex={observerMode ? undefined : -1}
+        >
           {instructionSplit && instructionSplit.keyword ? (
             <>
               {instructionSplit.before}
@@ -343,7 +349,7 @@ export function LearningStage(props: Props) {
           ) : (
             item.instruction
           )}
-        </h1>
+        </InstructionHeading>
         {!observerMode && (props.onReplay || props.onMutedReplay) && (
           <button
             type="button"
@@ -573,15 +579,77 @@ function OrderActions({
     </>
   );
 }
+function SupportButtonIcon({ kind }: { kind: 'help' | 'break' | 'teacher' | 'skip' }) {
+  return (
+    <svg
+      className="learner-support-icon"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      {kind === 'help' && (
+        <>
+          <circle cx="12" cy="12" r="9.25" stroke="currentColor" strokeWidth="1.9" />
+          <path
+            d="M9.6 9.3a2.5 2.5 0 0 1 4.7 1.1c0 1.5-2.3 1.9-2.3 3.4"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="12" cy="17.1" r="1" fill="currentColor" />
+        </>
+      )}
+      {kind === 'break' && (
+        <>
+          <circle cx="12" cy="12" r="9.25" stroke="currentColor" strokeWidth="1.9" />
+          <path
+            d="M9.8 8.7v6.6M14.2 8.7v6.6"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+        </>
+      )}
+      {kind === 'teacher' && (
+        <>
+          <circle cx="12" cy="12" r="9.25" stroke="currentColor" strokeWidth="1.9" />
+          <circle cx="12" cy="9.4" r="2.3" stroke="currentColor" strokeWidth="1.8" />
+          <path
+            d="M7.6 17.2a4.6 4.6 0 0 1 8.8 0"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+        </>
+      )}
+      {kind === 'skip' && (
+        <path
+          d="M7 7.5 11.5 12 7 16.5M13 7.5 17.5 12 13 16.5"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
+  );
+}
+
 export function LearningSupports({
   helpUsed,
   helpStep,
   disabled,
   breakDisabled = disabled,
+  askTeacherDisabled = breakDisabled,
   skipDisabled = disabled,
+  askTeacherLabel,
   skipLabel,
   copy = defaultSupportsCopy,
   onHelp,
+  onAskTeacher,
   onBreak,
   onSkip,
 }: {
@@ -589,10 +657,13 @@ export function LearningSupports({
   helpStep?: 0 | 1 | 2;
   disabled?: boolean;
   breakDisabled?: boolean;
+  askTeacherDisabled?: boolean;
   skipDisabled?: boolean;
+  askTeacherLabel?: string;
   skipLabel?: string;
   copy?: SupportsCopy;
   onHelp: () => void;
+  onAskTeacher?: () => void;
   onBreak: () => void;
   onSkip?: () => void;
 }) {
@@ -601,8 +672,13 @@ export function LearningSupports({
   let helpLabel = copy.help;
   if (helpExhausted) helpLabel = copy.helpShown;
   else if (resolvedStep === 1) helpLabel = copy.moreHelp;
+  const hasAskTeacher = Boolean(onAskTeacher);
+  const hasSkip = Boolean(onSkip);
+  let layoutModifier = '';
+  if (hasAskTeacher && hasSkip) layoutModifier = ' learner-support--four';
+  else if (hasAskTeacher || hasSkip) layoutModifier = ' learner-support--with-skip';
   return (
-    <div className={`learner-support${onSkip ? ' learner-support--with-skip' : ''}`}>
+    <div className={`learner-support${layoutModifier}`}>
       <Button
         learner
         layout="learner-support"
@@ -611,7 +687,7 @@ export function LearningSupports({
         onClick={onHelp}
         disabled={helpExhausted || disabled}
       >
-        <Icon name="help" size={28} />
+        <SupportButtonIcon kind="help" />
         {helpLabel}
       </Button>
       <Button
@@ -621,9 +697,22 @@ export function LearningSupports({
         onClick={onBreak}
         disabled={breakDisabled}
       >
-        <Icon name="pause" size={28} />
+        <SupportButtonIcon kind="break" />
         {copy.breakLabel}
       </Button>
+      {onAskTeacher && (
+        <Button
+          learner
+          layout="learner-support"
+          variant="secondary"
+          className="learner-support-teacher"
+          onClick={onAskTeacher}
+          disabled={askTeacherDisabled}
+        >
+          <SupportButtonIcon kind="teacher" />
+          {askTeacherLabel ?? copy.askTeacher ?? 'Ask teacher'}
+        </Button>
+      )}
       {onSkip && (
         <Button
           learner
@@ -633,7 +722,7 @@ export function LearningSupports({
           onClick={onSkip}
           disabled={skipDisabled}
         >
-          <Icon name="skip" size={24} />
+          <SupportButtonIcon kind="skip" />
           {skipLabel ?? 'Skip this question'}
         </Button>
       )}

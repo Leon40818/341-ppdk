@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Activity, DTO } from '../../api/types';
-import { readLocal, saveDraft, type LocalContext } from '../../storage/database';
+import { allLocal, readLocal, saveDraft, type LocalContext } from '../../storage/database';
+import { findStoppedSessionDraft } from './plan';
 import { isTerminal, replayItem } from './evidence';
 import {
   advanceDraft,
@@ -86,8 +87,17 @@ export function useLearning(
     void (async () => {
       await acquireLearningLock(local.info.contextId, 'learning', { lockScope: local.deviceId });
       if (!active) return;
-      const stored = await readLocal<Draft>('draft:' + attemptId);
+      const [stored, allDrafts] = await Promise.all([
+        readLocal<Draft>('draft:' + attemptId),
+        allLocal<Draft>('draft:'),
+      ]);
       if (!active) return;
+      const stoppedDraft = findStoppedSessionDraft(local.info.contextId, allDrafts);
+      if (stoppedDraft) {
+        leaving.current = true;
+        navigate('/learn/result/' + stoppedDraft.envelope.attemptId, true);
+        return;
+      }
       if (!stored || stored.envelope.contextId !== local.info.contextId)
         throw new Error('This practice is not available in this learning session.');
       if (stored.terminal) {
