@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { PageFrame } from '../../components/PageFrame';
 import { Button } from '../../components/Button';
-import { FieldValidationCallout, Icon, Notice, Panel } from '../../components/ui';
+import { FieldValidationCallout, Notice, Panel } from '../../components/ui';
 import { api, ApiError, formatRetryWait } from '../../api/client';
 import type { Session, SessionSink } from '../../api/types';
 import { deviceId } from '../../storage/database';
@@ -85,58 +85,62 @@ export function PairDevice({ session, onSession }: { session: Session; onSession
     };
 
     return (
-      <PageFrame className="learner-main">
-        <Panel className="kiosk-pair-panel">
-          <div className="kiosk-pair-header">
-            <Icon name="device" size={56} />
-            <h1>This window is signed in as a teacher</h1>
-          </div>
-          <p>
-            Pairing converts a browser into a student tablet.{' '}
-            {isMock ? (
-              <>
-                In Mock mode, open this pairing link in a <strong>new browser tab</strong> of this
-                window (each tab holds its own session while sharing the simulated classroom), or
-                convert this tab into a student tablet below.
-              </>
-            ) : (
-              <>
-                To test a student tablet on the same computer without signing out of your teacher
-                workspace, open this pairing link in a <strong>private / incognito window</strong>{' '}
-                or a second browser profile.
-              </>
-            )}
-          </p>
-          <div className="actions">
-            <a className="button primary" href="/teacher/classroom">
-              Back to Classroom
+      <PageFrame className="login-page">
+        <div className="login-layout">
+          <div className="login-intro">
+            <a className="brand" href="/login">
+              PPDK Learning
             </a>
-            {isMock && (
-              <Button
-                type="button"
-                variant="secondary"
-                pending={busy}
-                onClick={() => {
-                  setBusy(true);
-                  void api
-                    .logout()
-                    .then(() => onSession({ mode: 'ANONYMOUS' }))
-                    .finally(() => setBusy(false));
-                }}
-              >
-                Use this tab as a Mock student tablet
-              </Button>
-            )}
-            <span className="copy-feedback-host">
-              <Button type="button" variant="secondary" onClick={() => void copyLink()}>
-                Copy pairing link
-              </Button>
-              <span className="copy-status-bubble" role="status">
-                {copyAnnouncement}
-              </span>
-            </span>
           </div>
-        </Panel>
+          <Panel className="login-form kiosk-pair-panel">
+            <h1>This window is signed in as a teacher</h1>
+            <p className="muted">
+              Pairing converts a browser into a student tablet.{' '}
+              {isMock ? (
+                <>
+                  In Mock mode, open this pairing link in a <strong>new browser tab</strong> of this
+                  window (each tab holds its own session while sharing the simulated classroom), or
+                  convert this tab into a student tablet below.
+                </>
+              ) : (
+                <>
+                  To test a student tablet on the same computer without signing out of your teacher
+                  workspace, open this pairing link in a <strong>private / incognito window</strong>{' '}
+                  or a second browser profile.
+                </>
+              )}
+            </p>
+            <div className="actions kiosk-pair-teacher-actions">
+              <a className="button primary" href="/teacher/classroom">
+                Back to Classroom
+              </a>
+              {isMock && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  pending={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void api
+                      .logout()
+                      .then(() => onSession({ mode: 'ANONYMOUS' }))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  Use this tab as a Mock student tablet
+                </Button>
+              )}
+              <span className="copy-feedback-host">
+                <Button type="button" variant="secondary" onClick={() => void copyLink()}>
+                  Copy pairing link
+                </Button>
+                <span className="copy-status-bubble" role="status">
+                  {copyAnnouncement}
+                </span>
+              </span>
+            </div>
+          </Panel>
+        </div>
       </PageFrame>
     );
   }
@@ -230,169 +234,180 @@ export function PairDevice({ session, onSession }: { session: Session; onSession
   }
 
   return (
-    <PageFrame className="learner-main">
-      <Panel className="kiosk-pair-panel">
-        <div className="kiosk-pair-header">
-          <Icon name="device" size={56} />
-          <div>
-            <h1>Pair student tablet</h1>
-            <p className="muted">
-              Enter the 6-character code shown on the teacher’s Classroom screen, or open this page
-              from the pairing QR code.
-            </p>
-          </div>
+    <PageFrame className="login-page">
+      <div className="login-layout">
+        <div className="login-intro">
+          <a className="brand" href="/login">
+            PPDK Learning
+          </a>
         </div>
+        <Panel className="login-form kiosk-pair-panel">
+          <h1>Pair student tablet</h1>
+          <p className="muted">
+            Enter the 6-character code from Classroom, or open a pairing QR link.
+          </p>
 
-        {!online && (
-          <Notice title="Connect to Wi-Fi to pair" tone="warning" live="status">
-            Pairing a tablet requires an online connection to the classroom server.
-          </Notice>
-        )}
-
-        {requiresReplaceConfirmation && (
-          <Notice
-            title={
-              hasPendingLocalWork
-                ? 'Saved practice records are still on this tablet'
-                : `Already paired as ${session.mode === 'KIOSK' ? session.deviceLabel : 'a classroom tablet'}`
-            }
-            tone="warning"
-            live="alert"
-            action={
-              session.mode === 'KIOSK' && localWork.unconfirmedQueueCount > 0 && online ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  pending={uploadingFirst}
-                  onClick={() => void uploadPendingFirst()}
-                >
-                  Upload saved practices first
-                </Button>
-              ) : undefined
-            }
-          >
-            <p>
-              {hasPendingLocalWork ? (
-                <>
-                  This browser currently holds{' '}
-                  <strong>
-                    {localWork.unconfirmedQueueCount} unuploaded{' '}
-                    {localWork.unconfirmedQueueCount === 1 ? 'practice' : 'practices'}
-                  </strong>
-                  {localWork.activeDraftCount > 0
-                    ? ` and ${localWork.activeDraftCount} open draft`
-                    : ''}
-                  . Re-pairing switches this tablet to the new classroom invitation without deleting
-                  local records, but any records belonging to a previous teacher will wait until
-                  that teacher signs in.
-                </>
-              ) : (
-                <>
-                  This tablet is currently paired as{' '}
-                  <strong>{session.mode === 'KIOSK' ? session.deviceLabel : 'this device'}</strong>.
-                  Pairing again immediately releases the previous classroom slot.
-                </>
-              )}
-            </p>
-          </Notice>
-        )}
-
-        <form
-          noValidate
-          autoComplete="off"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void handlePair();
-          }}
-        >
-          <div className="field">
-            <label htmlFor={codeId}>Pairing code</label>
-            <input
-              id={codeId}
-              ref={codeInputRef}
-              className="kiosk-pair-code-input"
-              value={code}
-              onChange={(event) => {
-                setCode(event.target.value);
-                if (codeError) setCodeError('');
-                if (error) setError('');
-              }}
-              placeholder="e.g. K7M-4PX"
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              aria-invalid={Boolean(codeError || error)}
-              aria-describedby={codeError ? 'pair-code-error' : undefined}
-              required
-            />
-            <FieldValidationCallout id="pair-code-error" message={codeError} />
-          </div>
-
-          <div className="field">
-            <label htmlFor={labelId}>Tablet name (optional)</label>
-            <input
-              id={labelId}
-              value={label}
-              maxLength={40}
-              onChange={(event) => {
-                setLabel(event.target.value);
-                if (labelError) setLabelError('');
-              }}
-              placeholder="e.g. Tablet 1 (auto-numbered if left blank)"
-              autoComplete="off"
-              aria-invalid={Boolean(labelError)}
-              aria-describedby={labelError ? 'pair-label-error' : undefined}
-            />
-            <FieldValidationCallout id="pair-label-error" message={labelError} />
-          </div>
-
-          {requiresReplaceConfirmation && (
-            <div className="field">
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={confirmReplace}
-                  onChange={(event) => {
-                    setConfirmReplace(event.target.checked);
-                    if (confirmError) setConfirmError('');
-                  }}
-                />
-                I want to pair this tablet to the new classroom code
-              </label>
-              <FieldValidationCallout id="pair-confirm-error" message={confirmError} />
+          {!online && (
+            <div className="kiosk-pair-notice">
+              <Notice title="Connect to Wi-Fi to pair" tone="warning" live="status">
+                Pairing a tablet requires an online connection to the classroom server.
+              </Notice>
             </div>
           )}
 
-          {error && (
-            <Notice title="Unable to pair tablet" tone="danger" live="alert">
-              {error}
-            </Notice>
+          {requiresReplaceConfirmation && (
+            <div className="kiosk-pair-notice">
+              <Notice
+                title={
+                  hasPendingLocalWork
+                    ? 'Saved practice records are still on this tablet'
+                    : `Already paired as ${session.mode === 'KIOSK' ? session.deviceLabel : 'a classroom tablet'}`
+                }
+                tone="warning"
+                live="alert"
+                action={
+                  session.mode === 'KIOSK' && localWork.unconfirmedQueueCount > 0 && online ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      pending={uploadingFirst}
+                      onClick={() => void uploadPendingFirst()}
+                    >
+                      Upload saved practices first
+                    </Button>
+                  ) : undefined
+                }
+              >
+                <p>
+                  {hasPendingLocalWork ? (
+                    <>
+                      This browser currently holds{' '}
+                      <strong>
+                        {localWork.unconfirmedQueueCount} unuploaded{' '}
+                        {localWork.unconfirmedQueueCount === 1 ? 'practice' : 'practices'}
+                      </strong>
+                      {localWork.activeDraftCount > 0
+                        ? ` and ${localWork.activeDraftCount} open draft`
+                        : ''}
+                      . Re-pairing switches this tablet to the new classroom invitation without
+                      deleting local records, but any records belonging to a previous teacher will
+                      wait until that teacher signs in.
+                    </>
+                  ) : (
+                    <>
+                      This tablet is currently paired as{' '}
+                      <strong>
+                        {session.mode === 'KIOSK' ? session.deviceLabel : 'this device'}
+                      </strong>
+                      . Pairing again immediately releases the previous classroom slot.
+                    </>
+                  )}
+                </p>
+              </Notice>
+            </div>
           )}
 
-          <div className="actions">
-            <Button type="submit" learner pending={busy} disabled={!online || uploadingFirst}>
-              {busy ? 'Pairing tablet…' : 'Pair this tablet'}
-            </Button>
-            {session.mode === 'KIOSK' && (
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={busy}
-                onClick={() => navigate('/learn')}
-              >
-                Return to Kiosk
-              </Button>
-            )}
-          </div>
-        </form>
+          <form
+            noValidate
+            autoComplete="off"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handlePair();
+            }}
+          >
+            <div className="field">
+              <label htmlFor={codeId}>Pairing code</label>
+              <input
+                id={codeId}
+                ref={codeInputRef}
+                className="kiosk-pair-code-input"
+                value={code}
+                onChange={(event) => {
+                  setCode(event.target.value);
+                  if (codeError) setCodeError('');
+                  if (error) setError('');
+                }}
+                placeholder="e.g. K7M-4PX"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                aria-invalid={Boolean(codeError || error)}
+                aria-describedby={codeError ? 'pair-code-error' : undefined}
+                required
+              />
+              <FieldValidationCallout id="pair-code-error" message={codeError} />
+            </div>
 
-        {session.mode === 'ANONYMOUS' && (
-          <p className="login-switch">
-            Are you a teacher setting up your workspace? <a href="/login">Teacher sign in</a>
-          </p>
-        )}
-      </Panel>
+            <div className="field">
+              <label htmlFor={labelId}>Tablet name (optional)</label>
+              <input
+                id={labelId}
+                value={label}
+                maxLength={40}
+                onChange={(event) => {
+                  setLabel(event.target.value);
+                  if (labelError) setLabelError('');
+                }}
+                placeholder="e.g. Tablet 1 (auto-numbered if left blank)"
+                autoComplete="off"
+                aria-invalid={Boolean(labelError)}
+                aria-describedby={labelError ? 'pair-label-error' : undefined}
+              />
+              <FieldValidationCallout id="pair-label-error" message={labelError} />
+            </div>
+
+            {requiresReplaceConfirmation && (
+              <div className="field">
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={confirmReplace}
+                    onChange={(event) => {
+                      setConfirmReplace(event.target.checked);
+                      if (confirmError) setConfirmError('');
+                    }}
+                  />
+                  I want to pair this tablet to the new classroom code
+                </label>
+                <FieldValidationCallout id="pair-confirm-error" message={confirmError} />
+              </div>
+            )}
+
+            <div className="login-status" aria-live="polite">
+              {error && (
+                <Notice title="Unable to pair tablet" tone="danger" live="alert">
+                  {error}
+                </Notice>
+              )}
+            </div>
+
+            <div className="actions">
+              <Button type="submit" pending={busy} disabled={!online || uploadingFirst}>
+                {busy ? 'Pairing tablet…' : 'Pair this tablet'}
+              </Button>
+              {session.mode === 'KIOSK' && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => navigate('/learn')}
+                >
+                  Return to Kiosk
+                </Button>
+              )}
+            </div>
+          </form>
+
+          {session.mode === 'ANONYMOUS' && (
+            <div className="auth-switch-group">
+              <p className="login-switch">
+                Teacher workspace? <a href="/login">Teacher sign in</a>
+              </p>
+            </div>
+          )}
+        </Panel>
+      </div>
     </PageFrame>
   );
 }

@@ -60,8 +60,8 @@ function measureDir(dir, includeMockSplit) {
 
 const limits = {
   entryJs: 120 * 1024,
-  // Includes the lazy-loaded ReportCharts (recharts) async analytics chunk while keeping entryJs tight.
-  appJs: 340 * 1024,
+  // Includes lazy-loaded ReportCharts (recharts) and Classroom v2.1 FSM/WebAudio/HelpDock/Canvas chunks while keeping entryJs tight.
+  appJs: 360 * 1024,
   mockToolingJs: 220 * 1024,
   css: 50 * 1024,
 };

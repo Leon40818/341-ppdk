@@ -16,9 +16,11 @@ import { LearningStage } from '../learning/LearningStage';
 import { learnerCopy } from '../learning/learner-copy';
 import {
   ClassroomHelpAlertStrip,
+  ClassroomHelpDock,
   computeDeviceIdleStatus,
   shouldSurfaceForceRelease,
 } from './ClassroomEventContext';
+import { buildPlanActivityStates, summarizePlanStates } from '../learning/plan-states';
 import { computeInitialDeviceSelection } from './AssignTabletsDialog';
 import { consumeResumedAttempt, markResumedAttempt } from '../../storage/session-handover';
 import { MockRepository } from '../../mocks/repository';
@@ -272,6 +274,7 @@ describe('Classroom v2 SSE Resilience, Kiosk UX, Idle Escalation, and Silent Ine
       requestedAt: '2026-12-08T01:00:00Z',
       acknowledgedAt: '2026-12-08T01:00:10Z',
       resolvedAt: null,
+      studentResumedAt: null,
     };
 
     const enAskAck = renderToStaticMarkup(
@@ -399,6 +402,7 @@ describe('Classroom v2 SSE Resilience, Kiosk UX, Idle Escalation, and Silent Ine
             requestedAt: '2026-12-08T02:00:00Z',
             acknowledgedAt: null,
             resolvedAt: null,
+            studentResumedAt: null,
           },
         ],
         onAcknowledge: vi.fn(),
@@ -408,6 +412,177 @@ describe('Classroom v2 SSE Resilience, Kiosk UX, Idle Escalation, and Silent Ine
     expect(stripHtml).toContain('Siti');
     expect(stripHtml).toContain('Observe');
     expect(stripHtml).toContain('Acknowledge');
+    expect(stripHtml).toContain('data-alert-channel="help"');
+
+    // Single-student session_stopped dock shows ONLY Observe + End & release (ZERO Acknowledge / Resolve help)
+    const stopStripHtml = renderToStaticMarkup(
+      createElement(ClassroomHelpDock, {
+        requests: [
+          {
+            helpRequestId: 'stop-only',
+            classroomDeviceId: 'dev-stop',
+            deviceLabel: 'Tablet 4',
+            contextId: 'ctx-stop',
+            studentId: 'stu-stop',
+            studentAlias: 'Mei Ling',
+            status: 'OPEN',
+            reason: 'session_stopped',
+            requestedAt: '2026-12-08T02:00:00Z',
+            acknowledgedAt: null,
+            resolvedAt: null,
+            studentResumedAt: null,
+          },
+        ],
+      }),
+    );
+    expect(stopStripHtml).toContain('data-alert-channel="stop"');
+    expect(stopStripHtml).toContain('End &amp; release');
+    expect(stopStripHtml).not.toContain('Acknowledge');
+    expect(stopStripHtml).not.toContain('Mark helped');
+
+    // Single-student all_ended dock renders Forest Green Done with Finish & release (never orange Help)
+    const doneStripHtml = renderToStaticMarkup(
+      createElement(ClassroomHelpDock, {
+        requests: [
+          {
+            helpRequestId: 'done-only',
+            classroomDeviceId: 'dev-done',
+            deviceLabel: 'Tablet 5',
+            contextId: 'ctx-done',
+            studentId: 'stu-done',
+            studentAlias: 'Nurul',
+            status: 'OPEN',
+            reason: 'all_ended',
+            requestedAt: '2026-12-08T02:00:00Z',
+            acknowledgedAt: null,
+            resolvedAt: null,
+            studentResumedAt: null,
+          },
+        ],
+      }),
+    );
+    expect(doneStripHtml).toContain('data-alert-channel="done"');
+    expect(doneStripHtml).toContain('finished all activities');
+    expect(doneStripHtml).toContain('Finish &amp; release');
+    expect(doneStripHtml).not.toContain('Acknowledge');
+
+    // Multi-student concurrent dock renders Brick Red Stop + Warm Amber Help + Calm Slate Blue Resumed + Forest Green Done
+    const multiHtml = renderToStaticMarkup(
+      createElement(ClassroomHelpDock, {
+        requests: [
+          {
+            helpRequestId: 'done-1',
+            classroomDeviceId: 'dev-4',
+            deviceLabel: 'Tablet 4',
+            contextId: 'ctx-4',
+            studentId: 'stu-4',
+            studentAlias: 'Nurul',
+            status: 'OPEN',
+            reason: 'all_ended',
+            requestedAt: '2026-12-08T02:00:02Z',
+            acknowledgedAt: null,
+            resolvedAt: null,
+            studentResumedAt: null,
+          },
+          {
+            helpRequestId: 'help-resumed',
+            classroomDeviceId: 'dev-3',
+            deviceLabel: 'Tablet 3',
+            contextId: 'ctx-3',
+            studentId: 'stu-3',
+            studentAlias: 'Bala',
+            status: 'OPEN',
+            reason: 'learner_button',
+            requestedAt: '2026-12-08T02:00:00Z',
+            acknowledgedAt: null,
+            resolvedAt: null,
+            studentResumedAt: '2026-12-08T02:00:40Z',
+          },
+          {
+            helpRequestId: 'stop-1',
+            classroomDeviceId: 'dev-2',
+            deviceLabel: 'Tablet 2',
+            contextId: 'ctx-2',
+            studentId: 'stu-2',
+            studentAlias: 'Siti',
+            status: 'OPEN',
+            reason: 'session_stopped',
+            requestedAt: '2026-12-08T02:00:10Z',
+            acknowledgedAt: null,
+            resolvedAt: null,
+            studentResumedAt: null,
+          },
+          {
+            helpRequestId: 'help-1',
+            classroomDeviceId: 'dev-1',
+            deviceLabel: 'Tablet 1',
+            contextId: 'ctx-1',
+            studentId: 'stu-1',
+            studentAlias: 'Aina',
+            status: 'OPEN',
+            reason: 'learner_button',
+            requestedAt: '2026-12-08T02:00:05Z',
+            acknowledgedAt: null,
+            resolvedAt: null,
+            studentResumedAt: null,
+          },
+        ],
+      }),
+    );
+    expect(multiHtml).toContain('1 Help');
+    expect(multiHtml).toContain('1 Stopped');
+    expect(multiHtml).toContain('1 Resumed');
+    expect(multiHtml).toContain('1 Done');
+    expect(multiHtml).toContain('Acknowledge all');
+    expect(multiHtml).toContain('Dismiss resumed');
+    expect(multiHtml).toContain('Show all (4)');
+    expect(multiHtml).toContain('Observe Aina (Tablet 1)');
+    expect(multiHtml).toContain('Observe Siti (Tablet 2)');
+    expect(multiHtml).toContain('Release Siti (Tablet 2)');
+    expect(multiHtml).toContain('Release Nurul (Tablet 4)');
+    expect(multiHtml).toContain('Dismiss Bala (Tablet 3)');
+
+    // buildPlanActivityStates maps multi-activity progress accurately
+    const states = buildPlanActivityStates(
+      {
+        contextId: 'ctx-plan',
+        activities: [activities[0], activities[1], activities[2]],
+      },
+      [
+        {
+          envelope: {
+            contextId: 'ctx-plan',
+            attemptId: 'att-1',
+            activityId: activities[0].id,
+            activityVersion: 1,
+            endReason: 'FINISHED',
+          },
+          terminal: true,
+        },
+        {
+          envelope: {
+            contextId: 'ctx-plan',
+            attemptId: 'att-2',
+            activityId: activities[1].id,
+            activityVersion: 1,
+            endReason: 'STOPPED',
+          },
+          terminal: true,
+        },
+      ] as unknown as Parameters<typeof buildPlanActivityStates>[1],
+    );
+    expect(states).toEqual({
+      [activities[0].id]: 'FINISHED',
+      [activities[1].id]: 'ENDED_EARLY',
+      [activities[2].id]: 'UP_NEXT',
+    });
+    expect(summarizePlanStates(states)).toEqual({
+      total: 3,
+      finished: 1,
+      stopped: 1,
+      inProgress: 0,
+      remaining: 1,
+    });
   });
 
   it('LearningStage observerMode renders inert, silent read-only mirror with zero speaker buttons and zero aria-live inside inert DOM', () => {

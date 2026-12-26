@@ -9,6 +9,7 @@
 @import './components/primitives/Panel.css';
 @import './components/primitives/Notice.css';
 @import './components/primitives/Pagination.css';
+@import './components/primitives/SegmentedToggle.css';
 @import './components/primitives/overlays.css';
 @import './components/TeacherShell.css';
 @import './features/shared/Identity.css';

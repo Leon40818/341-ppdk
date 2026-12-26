@@ -3262,7 +3262,8 @@
       "reason": "learner_button",
       "requestedAt": "2026-12-08T01:00:00Z",
       "acknowledgedAt": "2026-12-08T01:00:00Z",
-      "resolvedAt": null
+      "resolvedAt": null,
+      "studentResumedAt": null
     },
     "headers": {},
     "request": null
@@ -3294,7 +3295,8 @@
       "reason": "learner_button",
       "requestedAt": "2026-12-08T01:00:00Z",
       "acknowledgedAt": null,
-      "resolvedAt": "2026-12-08T01:00:00Z"
+      "resolvedAt": "2026-12-08T01:00:00Z",
+      "studentResumedAt": null
     },
     "headers": {},
     "request": null
@@ -3508,7 +3510,8 @@
       "reason": "learner_button",
       "requestedAt": "2026-12-08T01:00:00Z",
       "acknowledgedAt": null,
-      "resolvedAt": null
+      "resolvedAt": null,
+      "studentResumedAt": null
     },
     "headers": {},
     "request": {

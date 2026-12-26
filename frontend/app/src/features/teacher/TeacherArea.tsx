@@ -90,6 +90,7 @@ function TeacherWorkspace({
 
   const pathname = path.split('?')[0];
   const preview = pathname.match(/^\/teacher\/activities\/([^/]+)\/versions\/(\d+)\/preview$/);
+  const observe = pathname.match(/^\/teacher\/classroom\/observe\/([^/]+)$/);
   const logoutBanner = logoutError ? (
     <Notice
       title="Sign out unconfirmed"
@@ -106,6 +107,23 @@ function TeacherWorkspace({
       {logoutError}
     </Notice>
   ) : null;
+
+  if (observe && !logoutUnknown) {
+    return (
+      <div className="observer-theater-root">
+        <ClassroomHelpAlertStrip />
+        <Suspense
+          fallback={
+            <main className="observer-theater-main">
+              <p role="status">Opening live observation…</p>
+            </main>
+          }
+        >
+          <ClassroomArea path={path} />
+        </Suspense>
+      </div>
+    );
+  }
 
   if (preview && !logoutUnknown) {
     const queryParams = new URLSearchParams(path.split('?')[1]);

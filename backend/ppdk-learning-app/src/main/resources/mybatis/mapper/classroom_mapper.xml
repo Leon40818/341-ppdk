@@ -264,7 +264,8 @@
         reason,
         requested_at,
         acknowledged_at,
-        resolved_at
+        resolved_at,
+        student_resumed_at
     </sql>
 
     <select id="findHelpRequestById" resultType="edu.usm.ppdk.infrastructure.dao.po.HelpRequestPO">
@@ -293,7 +294,7 @@
     <insert id="insertHelpRequest">
         INSERT INTO device_help_request (
             id, classroom_device_id, owner_teacher_id, context_id, student_id,
-            status, reason, requested_at, acknowledged_at, resolved_at
+            status, reason, requested_at, acknowledged_at, resolved_at, student_resumed_at
         ) VALUES (
             CAST(#{id} AS uuid),
             CAST(#{classroomDeviceId} AS uuid),
@@ -304,15 +305,19 @@
             #{reason},
             #{requestedAt},
             #{acknowledgedAt,jdbcType=TIMESTAMP},
-            #{resolvedAt,jdbcType=TIMESTAMP}
+            #{resolvedAt,jdbcType=TIMESTAMP},
+            #{studentResumedAt,jdbcType=TIMESTAMP}
         )
     </insert>
 
     <update id="updateHelpRequest">
         UPDATE device_help_request
            SET status = #{status},
+               reason = #{reason},
+               requested_at = #{requestedAt},
                acknowledged_at = #{acknowledgedAt,jdbcType=TIMESTAMP},
-               resolved_at = #{resolvedAt,jdbcType=TIMESTAMP}
+               resolved_at = #{resolvedAt,jdbcType=TIMESTAMP},
+               student_resumed_at = #{studentResumedAt,jdbcType=TIMESTAMP}
          WHERE id = CAST(#{id} AS uuid)
     </update>
 

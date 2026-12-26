@@ -4705,8 +4705,8 @@
         "tags": [
           "Kiosk"
         ],
-        "summary": "Cancel/resolve active help request when learner taps Continue learning",
-        "description": "PAIRED KIOSK session + CSRF required. Resolves any OPEN/ACKNOWLEDGED help request idempotently and notifies teacher SSE.",
+        "summary": "Mark active help request as student-resumed when learner taps Continue learning",
+        "description": "PAIRED KIOSK session + CSRF required. Stamps studentResumedAt on any OPEN/ACKNOWLEDGED help request idempotently without revoking teacher visibility and notifies teacher SSE via help_updated.",
         "x-roles": [
           "KIOSK"
         ],
@@ -4722,7 +4722,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Active help request resolved",
+            "description": "Active help request marked as student-resumed (or no active help request)",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -7138,7 +7138,8 @@
               "plan",
               "result",
               "all_ended",
-              "recovery"
+              "recovery",
+              "session_stopped"
             ],
             "default": "learner_button"
           }
@@ -7558,7 +7559,8 @@
               "plan",
               "result",
               "all_ended",
-              "recovery"
+              "recovery",
+              "session_stopped"
             ]
           },
           "requestedAt": {
@@ -7578,6 +7580,13 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "studentResumedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
@@ -7591,7 +7600,8 @@
           "reason",
           "requestedAt",
           "acknowledgedAt",
-          "resolvedAt"
+          "resolvedAt",
+          "studentResumedAt"
         ]
       },
       "AssignedStudentSummary": {

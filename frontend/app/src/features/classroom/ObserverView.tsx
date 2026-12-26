@@ -1,91 +1,174 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { Bundle, ClassroomDevice, DeviceLiveState, DTO, HelpRequest } from '../../api/types';
-import { Artwork } from '../../components/Artwork';
 import { Button } from '../../components/Button';
 import { ErrorDetails } from '../../components/ErrorDetails';
 import { Avatar, Icon, Notice } from '../../components/ui';
 import { registerContentResources } from '../../media/content-cache';
 import { navigate } from '../../routes/navigation';
-import { LearningStage } from '../learning/LearningStage';
-import { learnerCopy, resolveBundleLocale } from '../learning/learner-copy';
 import { localeBadge } from '../shared/ActivityPresentation';
 import {
-  computeDeviceIdleStatus,
+  ClassroomStatusIcon,
   shouldSurfaceForceRelease,
   useClassroomEvents,
 } from './ClassroomEventContext';
+import { deriveClassroomDeviceState } from './device-state';
+import { LiveScreenMirror } from './LiveScreenMirror';
+import {
+  ObserverSwitcherBar,
+  resolveAdjacentObserverDeviceId,
+  shouldIgnoreObserverShortcut,
+  sortDevicesForObserverSwitcher,
+} from './ObserverSwitcherBar';
 
-const noop = () => undefined;
-
-function mapFeedbackText(
-  kind: DTO['LiveStageMirror']['feedbackKind'],
-  copy: ReturnType<typeof learnerCopy>,
-): string {
-  switch (kind) {
-    case 'TRY_AGAIN':
-      return copy.attempt.tryAgain;
-    case 'CORRECT':
-      return copy.stage.correct;
-    case 'DEMO_COMPLETED':
-      return copy.attempt.helpShowedOrder;
-    default:
-      return '';
-  }
+function FullscreenGlyph({ active }: { active: boolean }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      {active ? (
+        <path
+          d="M7.5 3.5v4h-4M12.5 3.5v4h4M7.5 16.5v-4h-4M12.5 16.5v-4h4"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : (
+        <path
+          d="M3.5 7.5v-4h4M16.5 7.5v-4h-4M3.5 12.5v4h4M16.5 12.5v4h-4"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
+  );
 }
 
+/**
+ * Full-viewport `100dvh` Silent Theater Observer (`UX2-07`) with `ObserverSwitcherBar`,
+ * `<50ms` `bundleCache`-backed switching, `[`/`]`/`Esc` shortcuts, inline actions, and Fullscreen API.
+ */
 export function ObserverView({ classroomDeviceId }: { classroomDeviceId: string }) {
   const {
     devices,
+    loading: devicesLoading,
     error: streamError,
     lastEvent,
+    bundleCache,
+    cacheBundle,
+    ensureBundleCached,
     idleThresholdSec,
     serverTimeOffsetMs,
+    alertSoundEnabled,
+    setAlertSoundEnabled,
+    soundNeedsTap,
+    unlockAlertSound,
     acknowledgeHelp,
     resolveHelp,
     upsertDeviceLocally,
     reloadDevices,
   } = useClassroomEvents();
 
+  const theaterRef = useRef<HTMLDivElement>(null);
+  const snapshotSeqRef = useRef(0);
+  const attemptedSnapshotIdRef = useRef<string | null>(null);
   const [snapshot, setSnapshot] = useState<DTO['DeviceObservationSnapshot']>();
   const [unpaired, setUnpaired] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [snapshotLoading, setSnapshotLoading] = useState(false);
   const [error, setError] = useState<Error>();
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const loadSnapshot = useCallback(async () => {
-    setError(undefined);
-    try {
-      const data = await api.deviceSnapshot(classroomDeviceId);
-      if (data.bundle) {
-        for (const act of data.bundle.activities) {
-          registerContentResources(act.resources);
+  const streamDevice: ClassroomDevice | undefined = devices.find(
+    (d) => d.classroomDeviceId === classroomDeviceId,
+  );
+  const matchingSnapshot =
+    snapshot && snapshot.device.classroomDeviceId === classroomDeviceId ? snapshot : undefined;
+
+  const loadSnapshot = useCallback(
+    async (targetDeviceId: string) => {
+      const seq = ++snapshotSeqRef.current;
+      attemptedSnapshotIdRef.current = targetDeviceId;
+      setError(undefined);
+      setSnapshotLoading(true);
+      try {
+        const data = await api.deviceSnapshot(targetDeviceId);
+        if (seq !== snapshotSeqRef.current) return;
+        if (data.bundle) {
+          for (const act of data.bundle.activities) {
+            registerContentResources(act.resources);
+          }
+          cacheBundle(data.bundle);
+        }
+        setUnpaired(false);
+        setSnapshot(data);
+        upsertDeviceLocally(data.device);
+      } catch (e) {
+        if (seq !== snapshotSeqRef.current) return;
+        if (e instanceof ApiError && e.status === 404) {
+          setUnpaired(true);
+          setSnapshot(undefined);
+        } else {
+          setError(e instanceof Error ? e : new Error('Observation snapshot could not be loaded.'));
+        }
+      } finally {
+        if (seq === snapshotSeqRef.current) {
+          setSnapshotLoading(false);
         }
       }
-      setUnpaired(false);
-      setSnapshot(data);
-      upsertDeviceLocally(data.device);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 404) {
-        setUnpaired(true);
-        setSnapshot(undefined);
-      } else {
-        setError(e instanceof Error ? e : new Error('Observation snapshot could not be loaded.'));
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [classroomDeviceId, upsertDeviceLocally]);
+    },
+    [cacheBundle, upsertDeviceLocally],
+  );
 
+  // Reset per-device transient UI state on instant tablet switch (never flash loading when cached!)
   useEffect(() => {
-    setLoading(true);
+    snapshotSeqRef.current += 1;
+    attemptedSnapshotIdRef.current = null;
     setUnpaired(false);
-    void loadSnapshot();
-  }, [loadSnapshot]);
+    setError(undefined);
+    setActionError('');
+    setSnapshotLoading(false);
+  }, [classroomDeviceId]);
 
-  // Clear stale snapshot immediately when this tablet is unpaired from another tab or Kiosk unpair-self
+  const activeContextId = streamDevice?.currentContext?.contextId ?? null;
+  const cachedBundle = activeContextId ? bundleCache[activeContextId] : undefined;
+
+  // Instant <50ms switching: reuse bundleCache when present; fetch at most once on direct deep-link miss
+  useEffect(() => {
+    if (unpaired) return;
+    if (!streamDevice) {
+      if (
+        !devicesLoading &&
+        !matchingSnapshot &&
+        !snapshotLoading &&
+        !error &&
+        attemptedSnapshotIdRef.current !== classroomDeviceId
+      ) {
+        void loadSnapshot(classroomDeviceId);
+      }
+      return;
+    }
+    if (activeContextId && !cachedBundle) {
+      void ensureBundleCached(classroomDeviceId, activeContextId);
+    }
+  }, [
+    activeContextId,
+    cachedBundle,
+    classroomDeviceId,
+    devicesLoading,
+    ensureBundleCached,
+    error,
+    loadSnapshot,
+    matchingSnapshot,
+    snapshotLoading,
+    streamDevice,
+    unpaired,
+  ]);
+
+  // Clear immediately when this tablet is unpaired from another tab or Kiosk unpair-self
   useEffect(() => {
     if (
       lastEvent?.eventType === 'device_unpaired' &&
@@ -102,60 +185,146 @@ export function ObserverView({ classroomDeviceId }: { classroomDeviceId: string 
     return () => clearInterval(tick);
   }, []);
 
-  const streamDevice: ClassroomDevice | undefined = devices.find(
-    (d) => d.classroomDeviceId === classroomDeviceId,
-  );
-  const device = unpaired ? undefined : (streamDevice ?? snapshot?.device);
-  const liveState: DeviceLiveState | null =
-    (streamDevice ? streamDevice.liveState : undefined) ?? snapshot?.liveState ?? null;
-  const openHelp: HelpRequest | null =
-    (streamDevice ? streamDevice.openHelpRequest : undefined) ?? snapshot?.openHelpRequest ?? null;
-
-  // Reload full bundle snapshot whenever contextId rotates to a different assignment
-  const snapshotContextId = snapshot?.bundle?.contextId ?? null;
-  const activeContextId = device?.currentContext?.contextId ?? null;
+  // Track browser native Fullscreen state
   useEffect(() => {
-    if (!loading && activeContextId && activeContextId !== snapshotContextId) {
-      void loadSnapshot();
-    }
-  }, [activeContextId, loadSnapshot, loading, snapshotContextId]);
+    if (typeof document === 'undefined') return;
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
-  if (loading && !device) {
-    return <p role="status">Opening live read-only observation…</p>;
+  const nowServerMs = nowMs + serverTimeOffsetMs;
+  const switcherEntries = useMemo(
+    () =>
+      sortDevicesForObserverSwitcher(devices, {
+        idleThresholdSec,
+        nowServerMs,
+        bundleCache,
+      }),
+    [bundleCache, devices, idleThresholdSec, nowServerMs],
+  );
+  const orderedDeviceIds = useMemo(
+    () => switcherEntries.map((entry) => entry.device.classroomDeviceId),
+    [switcherEntries],
+  );
+
+  const selectTablet = useCallback((nextId: string) => {
+    navigate('/teacher/classroom/observe/' + encodeURIComponent(nextId));
+  }, []);
+
+  // Keyboard shortcuts: `[` prev tablet, `]` next tablet, `Esc` back to Classroom (when not exiting fullscreen/dialog)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (shouldIgnoreObserverShortcut(event.target)) return;
+      if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) return;
+      if (event.key === '[') {
+        const prevId = resolveAdjacentObserverDeviceId(orderedDeviceIds, classroomDeviceId, 'prev');
+        if (prevId) {
+          event.preventDefault();
+          selectTablet(prevId);
+        }
+      } else if (event.key === ']') {
+        const nextId = resolveAdjacentObserverDeviceId(orderedDeviceIds, classroomDeviceId, 'next');
+        if (nextId) {
+          event.preventDefault();
+          selectTablet(nextId);
+        }
+      } else if (event.key === 'Escape') {
+        if (typeof document !== 'undefined' && document.fullscreenElement) return;
+        event.preventDefault();
+        navigate('/teacher/classroom');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [classroomDeviceId, orderedDeviceIds, selectTablet]);
+
+  const fullscreenSupported =
+    typeof document !== 'undefined' && Boolean(document.fullscreenEnabled);
+
+  async function toggleFullscreen() {
+    if (!fullscreenSupported) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        const host = theaterRef.current?.closest('.observer-theater-root') ?? theaterRef.current;
+        if (host && 'requestFullscreen' in host) {
+          await (host as HTMLElement).requestFullscreen();
+        }
+      }
+    } catch {
+      // Ignore fullscreen rejection if user gesture policy declines
+    }
+  }
+
+  const device = unpaired ? undefined : (streamDevice ?? matchingSnapshot?.device);
+  const liveState: DeviceLiveState | null = streamDevice
+    ? streamDevice.liveState
+    : (matchingSnapshot?.liveState ?? null);
+  const openHelp: HelpRequest | null = streamDevice
+    ? streamDevice.openHelpRequest
+    : (matchingSnapshot?.openHelpRequest ?? null);
+
+  if ((devicesLoading || snapshotLoading) && !device) {
+    return (
+      <main className="observer-theater-main">
+        <h1>Live tablet observation</h1>
+        <p role="status">Opening live read-only observation…</p>
+      </main>
+    );
   }
 
   if (error && !device) {
     return (
-      <Notice
-        title="Tablet observation unavailable"
-        tone="danger"
-        action={<Button onClick={() => void loadSnapshot()}>Retry</Button>}
-      >
-        <ErrorDetails error={error} />
-      </Notice>
+      <main className="observer-theater-main">
+        <h1>Tablet observation unavailable</h1>
+        <Notice
+          title="Tablet observation unavailable"
+          tone="danger"
+          action={<Button onClick={() => void loadSnapshot(classroomDeviceId)}>Retry</Button>}
+        >
+          <ErrorDetails error={error} />
+        </Notice>
+      </main>
     );
   }
 
   if (!device) {
     return (
-      <Notice
-        title="Tablet is no longer paired"
-        tone="info"
-        action={
-          <Button variant="secondary" onClick={() => navigate('/teacher/classroom')}>
-            Back to Classroom
-          </Button>
-        }
-      >
-        This tablet was unpaired from your classroom.
-      </Notice>
+      <main className="observer-theater-main">
+        <h1>Tablet is no longer paired</h1>
+        <Notice
+          title="Tablet is no longer paired"
+          tone="info"
+          action={
+            <Button variant="secondary" onClick={() => navigate('/teacher/classroom')}>
+              Back to Classroom
+            </Button>
+          }
+        >
+          This tablet was unpaired from your classroom.
+        </Notice>
+      </main>
     );
   }
 
   const bundle: Bundle | null =
-    activeContextId && snapshot?.bundle?.contextId === activeContextId ? snapshot.bundle : null;
-  const nowServerMs = nowMs + serverTimeOffsetMs;
-  const { isIdle, idleSeconds } = computeDeviceIdleStatus(device, idleThresholdSec, nowServerMs);
+    cachedBundle ??
+    (device.currentContext?.contextId &&
+    matchingSnapshot?.bundle?.contextId === device.currentContext.contextId
+      ? matchingSnapshot.bundle
+      : null);
+
+  const fsm = deriveClassroomDeviceState(device, { idleThresholdSec, nowServerMs, bundle });
+  const activeOpenHelp = openHelp && openHelp.status !== 'RESOLVED' ? openHelp : null;
+  const midActivityHelp =
+    activeOpenHelp &&
+    activeOpenHelp.reason !== 'session_stopped' &&
+    activeOpenHelp.reason !== 'all_ended'
+      ? activeOpenHelp
+      : null;
   const canForceRelease = shouldSurfaceForceRelease(
     device.releaseRequestedAt,
     device.online,
@@ -176,11 +345,9 @@ export function ObserverView({ classroomDeviceId }: { classroomDeviceId: string 
           ? await api.cancelDeviceAssignment(device.classroomDeviceId)
           : await api.releaseClassroomDevice(device.classroomDeviceId, { force });
       upsertDeviceLocally(updated);
-      await loadSnapshot();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         await reloadDevices();
-        await loadSnapshot();
       } else {
         setActionError(e instanceof Error ? e.message : 'Could not release tablet.');
       }
@@ -190,12 +357,12 @@ export function ObserverView({ classroomDeviceId }: { classroomDeviceId: string 
   }
 
   async function handleHelpAction(kind: 'ack' | 'resolve') {
-    if (actionBusy || !openHelp) return;
+    if (actionBusy || !activeOpenHelp) return;
     setActionBusy(true);
     setActionError('');
     try {
-      if (kind === 'ack') await acknowledgeHelp(openHelp.helpRequestId);
-      else await resolveHelp(openHelp.helpRequestId);
+      if (kind === 'ack') await acknowledgeHelp(activeOpenHelp.helpRequestId);
+      else await resolveHelp(activeOpenHelp.helpRequestId);
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Help alert could not be updated.');
     } finally {
@@ -204,350 +371,236 @@ export function ObserverView({ classroomDeviceId }: { classroomDeviceId: string 
   }
 
   return (
-    <section className="observer-shell" aria-label={`Live observation of ${device.label}`}>
-      <div className="observer-toolbar panel">
-        <div className="observer-toolbar-left">
-          <Button variant="secondary" onClick={() => navigate('/teacher/classroom')}>
-            Back to Classroom
-          </Button>
-          <div className="observer-identity">
-            {device.currentStudent && <Avatar avatarKey={device.currentStudent.avatarKey} />}
-            <div>
-              <div className="activity-row-heading">
-                <h1>
-                  {device.label}
-                  {device.currentStudent ? ` · ${device.currentStudent.alias}` : ''}
-                </h1>
-                {device.currentStudent && (
-                  <span className="badge locale-badge">
-                    {localeBadge(device.currentStudent.language)}
+    <div
+      ref={theaterRef}
+      className="observer-shell observer-theater-shell"
+      data-testid="observer-theater-shell"
+      data-fsm-state={fsm.id}
+      data-fsm-channel={fsm.channel}
+    >
+      <header className="observer-theater-header">
+        <div className="observer-toolbar">
+          <div className="observer-toolbar-left">
+            <Button variant="secondary" onClick={() => navigate('/teacher/classroom')}>
+              Back to Classroom
+            </Button>
+            <div className="observer-identity">
+              {device.currentStudent && <Avatar avatarKey={device.currentStudent.avatarKey} />}
+              <div>
+                <div className="activity-row-heading">
+                  <h1>
+                    {device.label}
+                    {device.currentStudent ? ` · ${device.currentStudent.alias}` : ''}
+                  </h1>
+                  {device.currentStudent && (
+                    <span className="badge locale-badge">
+                      {localeBadge(device.currentStudent.language)}
+                    </span>
+                  )}
+                  <span
+                    className={`badge classroom-pill classroom-pill--${fsm.channel}`}
+                    data-testid={fsm.isIdle ? 'observer-idle-pill' : 'observer-fsm-pill'}
+                  >
+                    {(fsm.id === 'SESSION_STOPPED' || fsm.id === 'HELP_WAITING') && (
+                      <span className="classroom-pulse-dot" aria-hidden="true" />
+                    )}
+                    <ClassroomStatusIcon kind={fsm.icon} size={14} />
+                    {fsm.label}
                   </span>
-                )}
-                <span className="badge classroom-pill--readonly">Read-only · Silent</span>
+                  {fsm.resumedHelp && (
+                    <span className="badge classroom-pill classroom-pill--ack classroom-pill--resumed">
+                      <ClassroomStatusIcon kind="resumed" size={13} />
+                      Asked help · Resumed
+                    </span>
+                  )}
+                  <span className="badge classroom-pill--readonly">Read-only · Silent</span>
+                </div>
+                <p className="muted">
+                  {device.online
+                    ? `${fsm.subtitle} · Last interaction ${fsm.idleSeconds}s ago`
+                    : `Connection paused · Last seen ${lastSeenSeconds}s ago`}
+                </p>
               </div>
-              <p className="muted">
-                {device.online
-                  ? `Connected · Last interaction ${idleSeconds}s ago`
-                  : `Connection paused · Last seen ${lastSeenSeconds}s ago`}
-              </p>
             </div>
           </div>
-        </div>
 
-        <div className="observer-toolbar-right">
-          {isIdle && (
-            <span className="badge classroom-pill--idle" data-testid="observer-idle-pill">
-              Idle {idleSeconds}s
-            </span>
-          )}
-          {openHelp && openHelp.status === 'OPEN' && (
-            <Button pending={actionBusy} onClick={() => void handleHelpAction('ack')}>
-              Acknowledge help
-            </Button>
-          )}
-          {openHelp && openHelp.status === 'ACKNOWLEDGED' && (
-            <Button
-              variant="secondary"
-              pending={actionBusy}
-              onClick={() => void handleHelpAction('resolve')}
-            >
-              Mark help resolved
-            </Button>
-          )}
-          {device.currentContext?.status === 'PREPARED' && (
-            <Button
-              variant="secondary"
-              pending={actionBusy}
-              onClick={() => void handleRelease(false)}
-            >
-              Cancel dispatch
-            </Button>
-          )}
-          {device.currentContext?.status === 'ACTIVE' && !device.releaseRequestedAt && (
-            <Button
-              variant="secondary"
-              pending={actionBusy}
-              onClick={() => void handleRelease(false)}
-            >
-              End &amp; release
-            </Button>
-          )}
-          {device.currentContext?.status === 'ACTIVE' &&
-            device.releaseRequestedAt &&
-            !canForceRelease && <span className="badge">Ending session…</span>}
-          {device.currentContext?.status === 'ACTIVE' &&
-            device.releaseRequestedAt &&
-            canForceRelease && (
+          <div className="observer-toolbar-right">
+            {fsm.resumedHelp ? (
               <Button
-                variant="danger"
+                variant="quiet"
                 pending={actionBusy}
-                onClick={() => void handleRelease(true)}
+                onClick={() => void handleHelpAction('resolve')}
               >
-                Force release now
+                Dismiss
+              </Button>
+            ) : (
+              <>
+                {midActivityHelp && midActivityHelp.status === 'OPEN' && (
+                  <Button pending={actionBusy} onClick={() => void handleHelpAction('ack')}>
+                    Acknowledge
+                  </Button>
+                )}
+                {midActivityHelp && midActivityHelp.status === 'ACKNOWLEDGED' && (
+                  <Button
+                    variant="secondary"
+                    pending={actionBusy}
+                    onClick={() => void handleHelpAction('resolve')}
+                  >
+                    Mark helped
+                  </Button>
+                )}
+              </>
+            )}
+
+            {device.currentContext?.status === 'PREPARED' && (
+              <Button
+                variant="secondary"
+                pending={actionBusy}
+                onClick={() => void handleRelease(false)}
+              >
+                Cancel dispatch
               </Button>
             )}
-        </div>
-      </div>
+            {device.currentContext?.status === 'ACTIVE' && !device.releaseRequestedAt && (
+              <Button
+                variant={
+                  fsm.id === 'SESSION_STOPPED' || fsm.id === 'SESSION_ALL_DONE'
+                    ? 'primary'
+                    : 'secondary'
+                }
+                pending={actionBusy}
+                onClick={() => void handleRelease(false)}
+              >
+                {fsm.id === 'SESSION_ALL_DONE' ? 'Finish & release' : 'End & release'}
+              </Button>
+            )}
+            {device.currentContext?.status === 'ACTIVE' &&
+              device.releaseRequestedAt &&
+              !canForceRelease && <span className="badge">Ending session…</span>}
+            {device.currentContext?.status === 'ACTIVE' &&
+              device.releaseRequestedAt &&
+              canForceRelease && (
+                <Button
+                  variant="danger"
+                  pending={actionBusy}
+                  onClick={() => void handleRelease(true)}
+                >
+                  Force release now
+                </Button>
+              )}
 
-      {streamError && (
-        <Notice
-          title="Live observation paused"
-          tone="danger"
-          action={<Button onClick={() => void reloadDevices()}>Retry</Button>}
-        >
-          <ErrorDetails error={streamError} />
-        </Notice>
-      )}
-
-      {actionError && (
-        <Notice title="Action not confirmed" tone="warning" live="alert">
-          {actionError}
-        </Notice>
-      )}
-
-      {!device.online && (
-        <Notice title={`Connection paused · Last seen ${lastSeenSeconds}s ago`} tone="warning">
-          Showing the latest screen reported before Wi-Fi paused. The learner can continue
-          completing saved activities locally.
-        </Notice>
-      )}
-
-      {openHelp && (
-        <Notice
-          title={
-            openHelp.status === 'ACKNOWLEDGED'
-              ? `${device.currentStudent?.alias ?? device.label} sees "Your teacher is on the way"`
-              : `${device.currentStudent?.alias ?? device.label} tapped Ask teacher`
-          }
-          tone={openHelp.status === 'ACKNOWLEDGED' ? 'info' : 'warning'}
-        >
-          Reason: {openHelp.reason.replace(/_/g, ' ')}. Walk over to assist directly on the student
-          tablet and tap <strong>Continue learning</strong> there when ready.
-        </Notice>
-      )}
-
-      <div className="observer-viewport panel" data-testid="observer-mirror-surface">
-        <ObserverMirrorBody device={device} liveState={liveState} bundle={bundle} />
-      </div>
-    </section>
-  );
-}
-
-function ObserverMirrorBody({
-  device,
-  liveState,
-  bundle,
-}: {
-  device: ClassroomDevice;
-  liveState: DeviceLiveState | null;
-  bundle: Bundle | null;
-}) {
-  if (!device.currentContext || liveState?.screen === 'STANDBY') {
-    return (
-      <div className="centered-task">
-        <Icon name="sunrise" size={72} />
-        <h2>{device.label} is on Kiosk Standby</h2>
-        <p className="muted">Ready for your next student assignment.</p>
-      </div>
-    );
-  }
-
-  if (device.currentContext.status === 'PREPARED' || liveState?.screen === 'PREPARING') {
-    return (
-      <div className="centered-task">
-        <Icon name="sync" size={72} />
-        <h2>Preparing activities on {device.label}…</h2>
-        <p className="muted">
-          The tablet is downloading and verifying frozen images and audio before opening the
-          student’s plan.
-        </p>
-      </div>
-    );
-  }
-
-  const locale = resolveBundleLocale(bundle ?? undefined, device.currentStudent?.language);
-  const copy = learnerCopy(locale);
-  const matchedActivity =
-    bundle?.activities.find(
-      (act) =>
-        act.id === liveState?.activityId &&
-        (liveState?.activityVersion === null ||
-          liveState?.activityVersion === undefined ||
-          act.version === liveState.activityVersion),
-    ) ?? bundle?.activities[0];
-
-  const matchedItem =
-    matchedActivity &&
-    liveState?.itemIndex !== null &&
-    liveState?.itemIndex !== undefined &&
-    matchedActivity.items[liveState.itemIndex]
-      ? matchedActivity.items[liveState.itemIndex]
-      : undefined;
-
-  // Render live LearningStage mirror when on ATTEMPT (or when ASKING_TEACHER was triggered mid-question!)
-  if (
-    (liveState?.screen === 'ATTEMPT' ||
-      (liveState?.screen === 'ASKING_TEACHER' && liveState.stage)) &&
-    bundle &&
-    matchedActivity &&
-    matchedItem &&
-    liveState.stage
-  ) {
-    const stage = liveState.stage;
-    const itemIndex = liveState.itemIndex ?? 0;
-    const feedback = mapFeedbackText(stage.feedbackKind, copy);
-
-    return (
-      <div className="observer-stage-frame" lang={copy.lang}>
-        {stage.blockReason === 'BUDGET' && (
-          <Notice
-            title="Learner screen paused: practice event limit reached (BUDGET)"
-            tone="warning"
-          >
-            The learner reached the maximum single-attempt interaction budget and needs teacher
-            assistance on the tablet.
-          </Notice>
-        )}
-        {stage.blockReason === 'RESOURCE' && (
-          <Notice
-            title="Learner screen paused: media picture verification failed (RESOURCE)"
-            tone="warning"
-          >
-            A required picture could not be read from local cache on the tablet. Tap Check pictures
-            again on the student tablet.
-          </Notice>
-        )}
-        <div className="learner-top">
-          <div>
-            <p className="learner-activity-title">{matchedActivity.title}</p>
-            <p className="muted">
-              {copy.attempt.questionProgress(itemIndex + 1, matchedActivity.itemCount)} · Sound{' '}
-              {stage.soundEnabled ? 'On' : 'Muted'}
-            </p>
+            <Button
+              variant="quiet"
+              aria-pressed={alertSoundEnabled}
+              aria-label={`Alert sound ${alertSoundEnabled ? 'on' : 'off'}`}
+              onClick={() => setAlertSoundEnabled(!alertSoundEnabled)}
+            >
+              <Icon name={alertSoundEnabled ? 'sound' : 'sound-off'} size={16} />
+              {alertSoundEnabled ? 'Sound' : 'Muted'}
+            </Button>
+            {soundNeedsTap && (
+              <Button
+                variant="secondary"
+                className="classroom-sound-unlock"
+                onClick={unlockAlertSound}
+              >
+                Tap to enable sound
+              </Button>
+            )}
+            {fullscreenSupported && (
+              <Button
+                variant="quiet"
+                aria-pressed={isFullscreen}
+                onClick={() => void toggleFullscreen()}
+              >
+                <FullscreenGlyph active={isFullscreen} />
+                {isFullscreen ? 'Exit full screen' : 'Full screen'}
+              </Button>
+            )}
           </div>
-          <span className="badge">
-            {(() => {
-              if (stage.terminal) return 'Item resolved';
-              return stage.helpStep > 0 ? `Help step ${stage.helpStep}` : 'Working';
-            })()}
-          </span>
         </div>
-        <LearningStage
-          observerMode
-          item={matchedItem}
-          itemIndex={itemIndex}
-          displaySeed={liveState.displaySeed ?? `${bundle.contextId}:${matchedActivity.id}`}
-          optionCount={bundle.settings.optionCount}
-          selected={stage.selectedChoiceId ?? undefined}
-          order={stage.orderedChoiceIds}
-          hinted={stage.hinted}
-          demonstrated={stage.demonstrated}
-          helpStep={(stage.helpStep as 0 | 1 | 2) ?? 0}
-          terminal={stage.terminal}
-          locked
-          feedback={feedback}
-          copy={copy.stage}
-          sound={false}
-          onChoose={noop}
-          onUndo={noop}
-          onCheck={noop}
-          onExampleDone={noop}
+
+        <ObserverSwitcherBar
+          entries={switcherEntries}
+          activeDeviceId={device.classroomDeviceId}
+          onSelect={selectTablet}
         />
-      </div>
-    );
-  }
+      </header>
 
-  if (liveState?.screen === 'BREAK') {
-    return (
-      <div className="centered-task">
-        <Icon name="pause" size={72} />
-        <h2>{device.currentStudent?.alias ?? 'Learner'} is taking a break</h2>
-        <p className="muted">
-          {matchedActivity
-            ? `Paused during ${matchedActivity.title}${
-                liveState.itemIndex !== null && liveState.itemIndex !== undefined
-                  ? ` (Question ${liveState.itemIndex + 1} of ${matchedActivity.itemCount})`
-                  : ''
-              }. Voluntary breaks do not trigger Idle alerts.`
-            : 'Voluntary break screen is open on the tablet.'}
-        </p>
-      </div>
-    );
-  }
-
-  if (liveState?.screen === 'ASKING_TEACHER') {
-    return (
-      <div className="centered-task">
-        <Icon name="teacher" size={72} />
-        <h2>{device.currentStudent?.alias ?? 'Learner'} is waiting for teacher help</h2>
-        <p className="muted">
-          The calm bilingual waiting card is displayed on {device.label} with a Continue learning
-          button.
-        </p>
-      </div>
-    );
-  }
-
-  if (liveState?.screen === 'RESULT' && liveState.resultSummary) {
-    const summary = liveState.resultSummary;
-    let heading = copy.result.stopped;
-    if (summary.state === 'completed') heading = copy.result.completed;
-    else if (summary.state === 'finished_with_skips') heading = copy.result.finishedWithSkips;
-
-    return (
-      <div className="centered-task" lang={copy.lang}>
-        <h2>{heading}</h2>
-        {matchedActivity && (
-          <p className="muted">
-            <strong>{matchedActivity.title}</strong>
-            {summary.skippedItems > 0 ? ` · ${summary.skippedItems} skipped` : ''}
-          </p>
+      <main className="observer-theater-main" aria-label={`Live observation of ${device.label}`}>
+        {streamError && (
+          <Notice
+            title="Live observation paused"
+            tone="danger"
+            action={<Button onClick={() => void reloadDevices()}>Retry</Button>}
+          >
+            <ErrorDetails error={streamError} />
+          </Notice>
         )}
-        {summary.rewardKind && (
-          <div className="result-artwork">
-            <Artwork
-              assetId={summary.rewardKind === 'STAR' ? 'reward-star' : 'reward-leaf'}
-              size={96}
-            />
-            <p>{copy.result.rewardText(summary.rewardKind, true)}</p>
-          </div>
+
+        {actionError && (
+          <Notice title="Action not confirmed" tone="warning" live="alert">
+            {actionError}
+          </Notice>
         )}
-      </div>
-    );
-  }
 
-  // PLAN mirror (or active context before first telemetry frame arrives)
-  if (bundle) {
-    const states = liveState?.planActivityStates ?? {};
-    const statusLabels: Record<string, string> = {
-      UP_NEXT: 'Up next',
-      IN_PROGRESS: 'In progress',
-      FINISHED: 'Finished',
-      ENDED_EARLY: 'Ended early',
-      LATER: 'Later',
-    };
-    return (
-      <div className="observer-plan-mirror">
-        <h2>{device.currentStudent?.alias ?? bundle.student.alias}’s activity plan</h2>
-        <p className="muted">Viewing the Your activities screen on {device.label}.</p>
-        <ol className="learning-plan-list">
-          {bundle.activities.map((activity, index) => {
-            const rawStatus = states[activity.id] ?? (index === 0 ? 'UP_NEXT' : 'LATER');
-            return (
-              <li key={activity.id}>
-                <span>{activity.title}</span>
-                <strong>{statusLabels[rawStatus] ?? rawStatus}</strong>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
-    );
-  }
+        {!device.online && (
+          <Notice title={`Connection paused · Last seen ${lastSeenSeconds}s ago`} tone="warning">
+            Showing the latest screen reported before Wi-Fi paused. The learner can continue
+            completing saved activities locally.
+          </Notice>
+        )}
 
-  return (
-    <div className="centered-task">
-      <p role="status">Waiting for live tablet screen snapshot…</p>
+        {activeOpenHelp && (
+          <Notice
+            title={(() => {
+              const target = device.currentStudent?.alias ?? device.label;
+              if (activeOpenHelp.reason === 'session_stopped') {
+                return `${target} stopped practice and is waiting for you`;
+              }
+              if (activeOpenHelp.reason === 'all_ended') {
+                return `${target} finished all planned activities`;
+              }
+              if (activeOpenHelp.studentResumedAt) {
+                return `${target} asked for help earlier and resumed learning`;
+              }
+              return activeOpenHelp.status === 'ACKNOWLEDGED'
+                ? `${target} sees "Your teacher is on the way"`
+                : `${target} tapped Ask teacher`;
+            })()}
+            tone={
+              activeOpenHelp.reason === 'all_ended' ||
+              activeOpenHelp.studentResumedAt ||
+              activeOpenHelp.status === 'ACKNOWLEDGED'
+                ? 'info'
+                : 'warning'
+            }
+          >
+            {(() => {
+              if (activeOpenHelp.reason === 'session_stopped') {
+                return 'Completed responses are submitted and remaining activities are locked. Tap End & release to return this tablet to Standby.';
+              }
+              if (activeOpenHelp.reason === 'all_ended') {
+                return 'All completed activities are submitted. Tap Finish & release to return this tablet to Standby.';
+              }
+              if (activeOpenHelp.studentResumedAt) {
+                return 'The learner returned to their activity on their own. Check in when ready, then tap Dismiss.';
+              }
+              return `Reason: ${activeOpenHelp.reason.replace(/_/g, ' ')}. Use Acknowledge to reassure the learner while walking over, then Mark helped once finished.`;
+            })()}
+          </Notice>
+        )}
+
+        <div className="observer-viewport panel" data-testid="observer-mirror-surface">
+          <LiveScreenMirror
+            device={device}
+            liveState={liveState}
+            bundle={bundle}
+            fsm={fsm}
+            lastSeenSeconds={lastSeenSeconds}
+          />
+        </div>
+      </main>
     </div>
   );
 }

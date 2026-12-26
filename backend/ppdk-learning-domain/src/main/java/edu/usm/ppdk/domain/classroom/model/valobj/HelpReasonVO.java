@@ -8,7 +8,8 @@ public enum HelpReasonVO {
     PLAN("plan"),
     RESULT("result"),
     ALL_ENDED("all_ended"),
-    RECOVERY("recovery");
+    RECOVERY("recovery"),
+    SESSION_STOPPED("session_stopped");
 
     private final String wire;
 

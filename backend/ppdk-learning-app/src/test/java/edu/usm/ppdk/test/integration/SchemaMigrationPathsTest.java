@@ -384,6 +384,35 @@ class SchemaMigrationPathsTest {
         assertEquals(parentHistory,history(current));assertEquals(parentStructure,structure(current,"public"));
         paths.add(Map.of("status","passed","mode","populated-v8-to-v9","schema",schema,"versions",versions(isolated),"preservation","LEARNER sessions purged, ANONYMOUS/TEACHER sessions and all learning_context/attempt/item/reward rows preserved, 4 classroom tables and KIOSK 3-mode constraints active"));
     }
+
+    @Test void v9ToV10AddsStudentResumedAtAndPermitsSessionStoppedReason() throws Exception {
+        try(var c=current.getConnection()) {assertEquals("ppdk_learning_it",c.getCatalog());assertEquals("ppdk_it",c.getMetaData().getUserName());}
+        String schema="v10_help_"+UUID.randomUUID().toString().replace("-","");
+        var parentHistory=history(current);String parentStructure=structure(current,"public");
+        try(var c=current.getConnection();var statement=c.createStatement()){statement.execute("CREATE SCHEMA "+schema);}
+        DataSource isolated=new SchemaSource("ppdk_learning_it",schema);
+        assertEquals(9,migrate(flyway(isolated,schema,"9")));
+        var historyBefore=history(isolated);
+        UUID teacherId=UUID.randomUUID(),deviceRow=UUID.randomUUID(),rawDevice=UUID.randomUUID(),existingHelp=UUID.randomUUID();
+        try(var c=isolated.getConnection()) {
+            update(c,"INSERT INTO teacher(id,username,display_name,password_hash,created_at) VALUES(?,?,'V10 Teacher','migration-not-for-auth',CURRENT_TIMESTAMP)",teacherId,"v10-"+teacherId);
+            update(c,"INSERT INTO classroom_device(id,owner_teacher_id,device_id,label,status,paired_at,last_seen_at,version) VALUES(?,?,?,'Tablet 1','PAIRED',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)",deviceRow,teacherId,rawDevice);
+            update(c,"INSERT INTO device_help_request(id,classroom_device_id,owner_teacher_id,status,reason,requested_at) VALUES(?,?,?,'OPEN','learner_button',CURRENT_TIMESTAMP)",existingHelp,deviceRow,teacherId);
+        }
+        var migration=flyway(isolated,schema,"10");assertEquals(1,migrate(migration));
+        assertEquals(historyBefore,history(isolated).subList(0,9));
+        assertEquals("1",scalar(isolated,"SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='device_help_request' AND column_name='student_resumed_at'"));
+        assertNull(scalar(isolated,"SELECT student_resumed_at FROM device_help_request WHERE id='"+existingHelp+"'::uuid"));
+        try(var c=isolated.getConnection()) {
+            c.setAutoCommit(false);
+            update(c,"UPDATE device_help_request SET student_resumed_at=CURRENT_TIMESTAMP(3), reason='session_stopped' WHERE id=?",existingHelp);
+            reject(c,"23514","UPDATE device_help_request SET reason='not_a_real_reason' WHERE id='"+existingHelp+"'::uuid");
+            c.rollback();
+        }
+        assertEquals(0,migrate(migration));
+        assertEquals(parentHistory,history(current));assertEquals(parentStructure,structure(current,"public"));
+        paths.add(Map.of("status","passed","mode","populated-v9-to-v10","schema",schema,"versions",versions(isolated),"preservation","existing device_help_request rows preserved with null student_resumed_at; reason CHECK allows session_stopped and rejects unknown reasons"));
+    }
     private String rewireDigest(String modernJson, edu.usm.ppdk.domain.curriculum.model.aggregate.ActivityVersionAggregate newer,
                                 edu.usm.ppdk.domain.curriculum.model.aggregate.ActivityVersionAggregate older) {
         String replaced=modernJson
@@ -423,8 +452,8 @@ class SchemaMigrationPathsTest {
             Object first=flyway(isolated,schema,"1");assertEquals(1,migrate(first));assertEquals(List.of("1"),versions(isolated));assertEquals(Set.of(),tables(isolated));
             try(var c=isolated.getConnection();var s=c.createStatement()){s.execute("CREATE TABLE b16_marker(id integer PRIMARY KEY, value text NOT NULL)");s.execute("INSERT INTO b16_marker VALUES(1,'v1-preserved')");}
         }
-        Object migration=flyway(isolated,schema,null);assertEquals(upgrade?8:9,migrate(migration));invoke(migration,"validate",new Class<?>[]{});
-        assertEquals(List.of("1","2","3","4","5","6","7","8","9"),versions(isolated));assertEquals(business,tables(isolated));assertEquals(publicBefore,history(isolated));
+        Object migration=flyway(isolated,schema,null);assertEquals(upgrade?9:10,migrate(migration));invoke(migration,"validate",new Class<?>[]{});
+        assertEquals(List.of("1","2","3","4","5","6","7","8","9","10"),versions(isolated));assertEquals(business,tables(isolated));assertEquals(publicBefore,history(isolated));
         var assertions=constraints(isolated,schema);
         String before=fingerprint(isolated);assertEquals(0,migrate(migration));invoke(migration,"validate",new Class<?>[]{});assertEquals(before,fingerprint(isolated));
         if(upgrade)assertEquals("v1-preserved",scalar(isolated,"SELECT value FROM b16_marker WHERE id=1"));
@@ -485,12 +514,13 @@ class SchemaMigrationPathsTest {
                 reject(c,"23514","INSERT INTO device_live_state(classroom_device_id,owner_teacher_id,screen,state_json,last_interaction_at,updated_at) VALUES('"+deviceRow+"'::uuid,'"+teacher+"'::uuid,'STANDBY','[]'::jsonb,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
                 reject(c,"23514","INSERT INTO device_live_state(classroom_device_id,owner_teacher_id,screen,state_json,last_interaction_at,updated_at) VALUES('"+deviceRow+"'::uuid,'"+teacher+"'::uuid,'STANDBY',jsonb_build_object('pad',repeat('x',4100)),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
                 reject(c,"23503","INSERT INTO device_live_state(classroom_device_id,owner_teacher_id,screen,state_json,last_interaction_at,updated_at) VALUES('"+deviceRow+"'::uuid,'"+UUID.randomUUID()+"'::uuid,'STANDBY','{}'::jsonb,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
-                try(var s=c.prepareStatement("INSERT INTO device_help_request(id,classroom_device_id,owner_teacher_id,student_id,status,reason,requested_at,resolved_at) VALUES(?,?,?,?,'RESOLVED','learner_button',CAST(? AS timestamptz),CAST(? AS timestamptz))")){s.setObject(1,helpResolved);s.setObject(2,deviceRow);s.setObject(3,teacher);s.setObject(4,student);s.setString(5,time);s.setString(6,time);assertEquals(1,s.executeUpdate());}
+                try(var s=c.prepareStatement("INSERT INTO device_help_request(id,classroom_device_id,owner_teacher_id,student_id,status,reason,requested_at,resolved_at,student_resumed_at) VALUES(?,?,?,?,'RESOLVED','session_stopped',CAST(? AS timestamptz),CAST(? AS timestamptz),CAST(? AS timestamptz))")){s.setObject(1,helpResolved);s.setObject(2,deviceRow);s.setObject(3,teacher);s.setObject(4,student);s.setString(5,time);s.setString(6,time);s.setString(7,time);assertEquals(1,s.executeUpdate());}
                 try(var s=c.prepareStatement("INSERT INTO device_help_request(id,classroom_device_id,owner_teacher_id,student_id,status,reason,requested_at) VALUES(?,?,?,?,'OPEN','learner_button',CAST(? AS timestamptz))")){s.setObject(1,helpOpen);s.setObject(2,deviceRow);s.setObject(3,teacher);s.setObject(4,student);s.setString(5,time);assertEquals(1,s.executeUpdate());}
+                reject(c,"23514","UPDATE device_help_request SET reason='unsupported_reason' WHERE id='"+helpOpen+"'::uuid");
                 reject(c,"23505","INSERT INTO device_help_request(id,classroom_device_id,owner_teacher_id,student_id,status,reason,requested_at,acknowledged_at) VALUES('"+UUID.randomUUID()+"'::uuid,'"+deviceRow+"'::uuid,'"+teacher+"'::uuid,'"+student+"'::uuid,'ACKNOWLEDGED','learner_button',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
                 reject(c,"23514","INSERT INTO browser_session(id,credential_hash,mode,csrf_secret,created_at,last_seen_at,expires_at) VALUES('"+UUID.randomUUID()+"'::uuid,'"+"c".repeat(64)+"','KIOSK','"+"d".repeat(43)+"',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '12 hours')");
                 c.commit();
-                return List.of("17exactbusinessTables","V1-V9checksumsMatchPublic","UUIDtypedRoundTrip","UnicodeAlias","UTCmillisecondInstant","23514settings","23503ownerFK","23514username","23505teacherPK","JSONBobjectNestedRoundTrip","23514doubleEncodedJSON","V8constraintsAndFourAttemptIndexes","V9classroomTablesAnd3ModeKioskConstraints","ACTIVEpartialUniqueDefinition","repeatMigrateZeroAndDataFingerprintUnchanged");
+                return List.of("17exactbusinessTables","V1-V10checksumsMatchPublic","UUIDtypedRoundTrip","UnicodeAlias","UTCmillisecondInstant","23514settings","23503ownerFK","23514username","23505teacherPK","JSONBobjectNestedRoundTrip","23514doubleEncodedJSON","V8constraintsAndFourAttemptIndexes","V9classroomTablesAnd3ModeKioskConstraints","V10helpStudentResumedAtAndSessionStopped","ACTIVEpartialUniqueDefinition","repeatMigrateZeroAndDataFingerprintUnchanged");
             } finally {c.rollback();}
         }
     }

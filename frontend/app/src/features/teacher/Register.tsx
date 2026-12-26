@@ -451,9 +451,11 @@ export function Register({
             </div>
           </form>
 
-          <p className="login-switch">
-            Already have an account? <a href="/login">Sign in</a>
-          </p>
+          <div className="auth-switch-group">
+            <p className="login-switch">
+              Already have an account? <a href="/login">Sign in</a>
+            </p>
+          </div>
           {__PPDK_BUILD_MODE__ === 'mock' && isMock && (
             <p className="login-footnote">
               Mock registration key: <code>ppdk-mock-register-key</code>

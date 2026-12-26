@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PageFrame } from '../../components/PageFrame';
 import { Button } from '../../components/Button';
 import { Icon, Notice } from '../../components/ui';
-import type { DTO } from '../../api/types';
+import type { DTO, HelpRequest } from '../../api/types';
 import {
   allLocal,
   deviceId,
@@ -19,19 +19,24 @@ import { primeAudioGesture } from '../../media/audio';
 import { useOnline } from '../../routes/useOnline';
 import { Avatar } from '../shared/Identity';
 import { learnerCopy, resolveBundleLocale } from './learner-copy';
-import { orderedPlan } from './plan';
+import { findStoppedSessionDraft, orderedPlan } from './plan';
+import { buildPlanActivityStates } from './plan-states';
 import { SoundToggle, useSound } from './useSound';
 import type { TelemetrySnapshotInput } from './useKioskTelemetry';
 
 export function LearnerPlan({
   local,
   topChrome,
+  activeHelpRequest,
   onAskTeacher,
+  onNotifySessionDone,
   onTelemetry,
 }: {
   local: LocalContext;
   topChrome?: ReactNode;
+  activeHelpRequest?: HelpRequest | null;
   onAskTeacher?: (reason: DTO['CreateHelpRequest']['reason']) => Promise<void>;
+  onNotifySessionDone?: () => Promise<HelpRequest | null>;
   onTelemetry?: (snapshot: TelemetrySnapshotInput) => void;
 }) {
   const drafts = useQuery('plan:' + local.info.contextId, async () =>
@@ -45,6 +50,8 @@ export function LearnerPlan({
   const candidate = useRef<Draft | undefined>(undefined);
   const online = useOnline();
   const sound = useSound(local);
+  const notifiedDoneRef = useRef(false);
+  const stoppedDraft = findStoppedSessionDraft(local.info.contextId, drafts.data ?? []);
   const plan = orderedPlan(local.bundle, drafts.data ?? []);
   const recommended = plan.active
     ? local.bundle.activities.find((activity) => activity.id === plan.active?.envelope.activityId)
@@ -54,25 +61,43 @@ export function LearnerPlan({
   const recLocale = resolveBundleLocale(local.bundle, recommended?.locale);
   const recCopy = learnerCopy(recLocale);
   useEffect(() => {
-    document.querySelector<HTMLElement>('.learning-plan-title')?.focus();
-  }, []);
-  useEffect(() => {
-    if (!onTelemetry || drafts.loading || drafts.error) return;
-    const planActivityStates: Record<
-      string,
-      'LATER' | 'UP_NEXT' | 'IN_PROGRESS' | 'FINISHED' | 'ENDED_EARLY'
-    > = {};
-    for (const activity of local.bundle.activities) {
-      const terminalDraft = drafts.data?.find(
-        (draft) => draft.terminal && draft.envelope.activityId === activity.id,
-      );
-      let status: 'LATER' | 'UP_NEXT' | 'IN_PROGRESS' | 'FINISHED' | 'ENDED_EARLY' = 'LATER';
-      if (plan.next?.id === activity.id) status = 'UP_NEXT';
-      if (plan.active?.envelope.activityId === activity.id) status = 'IN_PROGRESS';
-      if (terminalDraft)
-        status = terminalDraft.envelope.endReason === 'STOPPED' ? 'ENDED_EARLY' : 'FINISHED';
-      planActivityStates[activity.id] = status;
+    if (stoppedDraft) {
+      navigate('/learn/result/' + stoppedDraft.envelope.attemptId, true);
     }
+  }, [stoppedDraft]);
+  useEffect(() => {
+    if (
+      !onNotifySessionDone ||
+      !online ||
+      drafts.loading ||
+      drafts.error ||
+      stoppedDraft ||
+      recommended ||
+      activeHelpRequest?.reason === 'all_ended' ||
+      notifiedDoneRef.current
+    )
+      return;
+    notifiedDoneRef.current = true;
+    void onNotifySessionDone().catch(() => {
+      notifiedDoneRef.current = false;
+    });
+  }, [
+    activeHelpRequest?.reason,
+    drafts.error,
+    drafts.loading,
+    onNotifySessionDone,
+    online,
+    recommended,
+    stoppedDraft,
+  ]);
+  useEffect(() => {
+    if (!stoppedDraft) {
+      document.querySelector<HTMLElement>('.learning-plan-title')?.focus();
+    }
+  }, [stoppedDraft]);
+  useEffect(() => {
+    if (!onTelemetry || drafts.loading || drafts.error || stoppedDraft) return;
+    const planActivityStates = buildPlanActivityStates(local.bundle, drafts.data ?? []);
     onTelemetry({
       screen: 'PLAN',
       contextId: local.info.contextId,
@@ -90,11 +115,10 @@ export function LearnerPlan({
     drafts.loading,
     drafts.error,
     drafts.data,
-    local.bundle.activities,
+    local.bundle,
     local.info.contextId,
     onTelemetry,
     plan.active,
-    plan.next,
     recommended,
   ]);
   async function teacher() {
@@ -139,6 +163,8 @@ export function LearnerPlan({
       setBusy(false);
     }
   }
+  if (stoppedDraft) return null;
+
   return (
     <PageFrame className="learner-main" lang={copy.lang}>
       {topChrome}
@@ -191,9 +217,9 @@ export function LearnerPlan({
               </Button>
             </section>
           ) : (
-            <section className="centered-task">
+            <section className="panel session-all-done-card" data-testid="plan-all-done-card">
               <h2>{copy.plan.allEnded}</h2>
-              <p>{copy.plan.teacherNext}</p>
+              <p>{online ? copy.plan.allEndedNotified : copy.plan.teacherNext}</p>
             </section>
           )}
           <ol className="learning-plan-list" aria-label={copy.plan.orderAria}>
@@ -220,14 +246,16 @@ export function LearnerPlan({
             })}
           </ol>
           <div className="learning-plan-help">
-            <Button
-              learner
-              variant={recommended ? 'secondary' : 'primary'}
-              disabled={busy || !online}
-              onClick={() => void teacher()}
-            >
-              {recommended ? copy.plan.askTeacher : copy.plan.askTeacherToFinish}
-            </Button>
+            {recommended && (
+              <Button
+                learner
+                variant="secondary"
+                disabled={busy || !online}
+                onClick={() => void teacher()}
+              >
+                {copy.plan.askTeacher}
+              </Button>
+            )}
             <SoundToggle
               sound={sound}
               disabled={busy}

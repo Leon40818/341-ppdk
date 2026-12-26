@@ -17,11 +17,13 @@ import { navigate } from '../../routes/navigation';
 import { localeBadge } from '../shared/ActivityPresentation';
 import { AssignTabletsDialog } from './AssignTabletsDialog';
 import {
-  computeDeviceIdleStatus,
+  ClassroomStatusIcon,
   shouldSurfaceForceRelease,
   useClassroomEvents,
   type IdleThresholdSec,
 } from './ClassroomEventContext';
+import { deriveClassroomDeviceState } from './device-state';
+import { MiniLiveCanvas } from './MiniLiveCanvas';
 import { ObserverView } from './ObserverView';
 
 const IDLE_CHOICES: readonly { label: string; value: IdleThresholdSec }[] = [
@@ -50,7 +52,7 @@ export default function ClassroomArea({ path }: { path: string }) {
   const pathname = path.split('?')[0];
   const observeMatch = pathname.match(/^\/teacher\/classroom\/observe\/([^/]+)$/);
   if (observeMatch) {
-    return <ObserverView key={observeMatch[1]} classroomDeviceId={safeDecode(observeMatch[1])} />;
+    return <ObserverView classroomDeviceId={safeDecode(observeMatch[1])} />;
   }
   return <ClassroomMonitorWall />;
 }
@@ -62,8 +64,13 @@ export function ClassroomMonitorWall() {
     serverTimeOffsetMs,
     loading,
     error,
+    bundleCache,
     idleThresholdSec,
     setIdleThresholdSec,
+    alertSoundEnabled,
+    setAlertSoundEnabled,
+    soundNeedsTap,
+    unlockAlertSound,
     reloadDevices,
     upsertDeviceLocally,
     removeDeviceLocally,
@@ -185,19 +192,42 @@ export function ClassroomMonitorWall() {
           </span>
         </div>
 
-        <div className="classroom-idle-control" role="group" aria-label="Idle alert threshold">
-          <span className="muted">Idle alert:</span>
-          {IDLE_CHOICES.map((choice) => (
+        <div className="classroom-summary-controls">
+          <div className="classroom-sound-control">
             <Button
-              key={choice.label}
               variant="quiet"
-              aria-pressed={idleThresholdSec === choice.value}
-              aria-label={`Idle alert ${choice.label}`}
-              onClick={() => setIdleThresholdSec(choice.value)}
+              aria-pressed={alertSoundEnabled}
+              aria-label={`Alert sound ${alertSoundEnabled ? 'on' : 'off'}`}
+              onClick={() => setAlertSoundEnabled(!alertSoundEnabled)}
             >
-              {choice.label}
+              <Icon name={alertSoundEnabled ? 'sound' : 'sound-off'} size={18} />
+              Sound: {alertSoundEnabled ? 'On' : 'Off'}
             </Button>
-          ))}
+            {soundNeedsTap && (
+              <Button
+                variant="secondary"
+                className="classroom-sound-unlock"
+                onClick={unlockAlertSound}
+              >
+                Tap to enable sound
+              </Button>
+            )}
+          </div>
+
+          <div className="classroom-idle-control" role="group" aria-label="Idle alert threshold">
+            <span className="muted">Idle alert:</span>
+            {IDLE_CHOICES.map((choice) => (
+              <Button
+                key={choice.label}
+                variant="quiet"
+                aria-pressed={idleThresholdSec === choice.value}
+                aria-label={`Idle alert ${choice.label}`}
+                onClick={() => setIdleThresholdSec(choice.value)}
+              >
+                {choice.label}
+              </Button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -245,6 +275,9 @@ export function ClassroomMonitorWall() {
             <ClassroomDeviceCard
               key={device.classroomDeviceId}
               device={device}
+              bundle={
+                device.currentContext ? bundleCache[device.currentContext.contextId] : undefined
+              }
               idleThresholdSec={idleThresholdSec}
               nowServerMs={nowServerMs}
               busy={busyDeviceId === device.classroomDeviceId}
@@ -310,6 +343,7 @@ export function ClassroomMonitorWall() {
 
 function ClassroomDeviceCard({
   device,
+  bundle,
   idleThresholdSec,
   nowServerMs,
   busy,
@@ -321,6 +355,7 @@ function ClassroomDeviceCard({
   onUnpair,
 }: {
   device: ClassroomDevice;
+  bundle?: DTO['LearningBundle'];
   idleThresholdSec: IdleThresholdSec;
   nowServerMs: number;
   busy: boolean;
@@ -331,7 +366,7 @@ function ClassroomDeviceCard({
   onRename: () => void;
   onUnpair: () => void;
 }) {
-  const { isIdle, idleSeconds } = computeDeviceIdleStatus(device, idleThresholdSec, nowServerMs);
+  const fsm = deriveClassroomDeviceState(device, { idleThresholdSec, nowServerMs, bundle });
   const canForceRelease = shouldSurfaceForceRelease(
     device.releaseRequestedAt,
     device.online,
@@ -341,68 +376,35 @@ function ClassroomDeviceCard({
     0,
     Math.floor((nowServerMs - Date.parse(device.lastSeenAt)) / 1000),
   );
-
-  const screen = device.liveState?.screen;
-  const openHelp = device.openHelpRequest;
-  let statusPill = { text: 'Standby', className: 'classroom-pill--neutral' };
-
-  if (!device.online) {
-    statusPill = { text: 'Offline', className: 'classroom-pill--offline' };
-  } else if (openHelp && openHelp.status === 'OPEN') {
-    statusPill = { text: 'Needs help', className: 'classroom-pill--help' };
-  } else if (openHelp && openHelp.status === 'ACKNOWLEDGED') {
-    statusPill = { text: 'Help acknowledged', className: 'classroom-pill--info' };
-  } else if (isIdle) {
-    statusPill = { text: `Idle ${idleSeconds}s`, className: 'classroom-pill--idle' };
-  } else if (device.currentContext?.status === 'PREPARED' || screen === 'PREPARING') {
-    statusPill = { text: 'Preparing…', className: 'classroom-pill--info' };
-  } else if (screen === 'BREAK') {
-    statusPill = { text: 'On break', className: 'classroom-pill--neutral' };
-  } else if (screen === 'RESULT') {
-    statusPill = { text: 'Finished activity', className: 'classroom-pill--ok' };
-  } else if (screen === 'PLAN' && device.currentContext) {
-    statusPill = { text: 'Ready', className: 'classroom-pill--ok' };
-  } else if (device.currentContext?.status === 'ACTIVE') {
-    statusPill = { text: 'Active', className: 'classroom-pill--ok' };
-  }
-
-  let progressLine = 'Ready for student assignment';
-  if (device.currentContext) {
-    if (device.currentContext.status === 'PREPARED' || screen === 'PREPARING') {
-      progressLine = `Downloading ${device.currentContext.plannedActivityCount} planned ${
-        device.currentContext.plannedActivityCount === 1 ? 'activity' : 'activities'
-      }…`;
-    } else if (
-      device.liveState?.activityId &&
-      device.liveState.itemIndex !== null &&
-      device.liveState.itemIndex !== undefined &&
-      device.liveState.itemCount !== null &&
-      device.liveState.itemCount !== undefined
-    ) {
-      progressLine = `${device.liveState.activityId} · Question ${
-        device.liveState.itemIndex + 1
-      } of ${device.liveState.itemCount}`;
-    } else if (screen === 'RESULT' && device.liveState?.resultSummary) {
-      const rs = device.liveState.resultSummary;
-      progressLine = `Result: ${rs.state.replace(/_/g, ' ')}`;
-    } else if (screen === 'PLAN') {
-      progressLine = `Your activities (${device.currentContext.plannedActivityCount} planned)`;
-    } else {
-      progressLine = `Session active (${device.currentContext.plannedActivityCount} planned)`;
-    }
+  const openHelp =
+    device.openHelpRequest && device.openHelpRequest.status !== 'RESOLVED'
+      ? device.openHelpRequest
+      : null;
+  const midActivityHelp =
+    openHelp && openHelp.reason !== 'session_stopped' && openHelp.reason !== 'all_ended'
+      ? openHelp
+      : null;
+  let freshness = 'Connected · Live';
+  if (!device.online) freshness = `Connection paused · Last seen ${lastSeenSeconds}s ago`;
+  else if (device.currentContext?.status === 'ACTIVE' && device.liveState) {
+    freshness = `Last interaction ${fsm.idleSeconds}s ago`;
   }
 
   return (
     <article
       className={[
         'classroom-device-card panel',
-        openHelp && openHelp.status === 'OPEN' && 'has-open-help',
-        isIdle && 'is-idle',
+        `channel-${fsm.channel}`,
+        fsm.id === 'HELP_WAITING' && 'has-open-help',
+        fsm.id === 'SESSION_STOPPED' && 'is-session-stopped',
+        fsm.id === 'IDLE_STUCK' && 'is-idle',
         !device.online && 'is-offline',
       ]
         .filter(Boolean)
         .join(' ')}
       data-testid={`classroom-device-card-${device.classroomDeviceId}`}
+      data-fsm-state={fsm.id}
+      data-fsm-channel={fsm.channel}
     >
       <div className="classroom-card-top">
         <div className="classroom-card-label">
@@ -412,37 +414,49 @@ function ClassroomDeviceCard({
           />
           <h2>{device.label}</h2>
         </div>
-        <span className={`badge ${statusPill.className}`}>{statusPill.text}</span>
+        <span className={`badge classroom-pill classroom-pill--${fsm.channel}`}>
+          {(fsm.id === 'SESSION_STOPPED' || fsm.id === 'HELP_WAITING') && (
+            <span className="classroom-pulse-dot" aria-hidden="true" />
+          )}
+          <ClassroomStatusIcon kind={fsm.icon} size={14} />
+          {fsm.label}
+        </span>
       </div>
+
+      <MiniLiveCanvas
+        device={device}
+        bundle={bundle}
+        fsm={fsm}
+        lastSeenSeconds={lastSeenSeconds}
+        onObserve={onObserve}
+      />
 
       {device.currentStudent ? (
         <div className="classroom-card-student">
           <Avatar avatarKey={device.currentStudent.avatarKey} />
-          <div>
+          <div className="classroom-card-student-body">
             <div className="activity-row-heading">
               <strong>{device.currentStudent.alias}</strong>
               <span className="badge locale-badge">
                 {localeBadge(device.currentStudent.language)}
               </span>
+              {fsm.resumedHelp && (
+                <span className="badge classroom-pill classroom-pill--ack classroom-pill--resumed">
+                  <ClassroomStatusIcon kind="resumed" size={13} />
+                  Asked help · Resumed
+                </span>
+              )}
             </div>
-            <p className="muted">{progressLine}</p>
+            <p className="muted">{fsm.subtitle}</p>
           </div>
         </div>
       ) : (
         <div className="classroom-card-standby">
-          <p className="muted">{progressLine}</p>
+          <p className="muted">{fsm.subtitle}</p>
         </div>
       )}
 
-      <p className="classroom-card-freshness muted">
-        {(() => {
-          if (!device.online) return `Connection paused · Last seen ${lastSeenSeconds}s ago`;
-          if (device.currentContext?.status === 'ACTIVE' && device.liveState) {
-            return `Last interaction ${idleSeconds}s ago`;
-          }
-          return 'Connected · Live';
-        })()}
-      </p>
+      <p className="classroom-card-freshness muted">{freshness}</p>
 
       {device.releaseRequestedAt && canForceRelease && (
         <p className="classroom-force-hint">
@@ -456,15 +470,23 @@ function ClassroomDeviceCard({
           Observe
         </Button>
 
-        {openHelp && openHelp.status === 'OPEN' && (
-          <Button pending={busy} onClick={() => onHelp('ack')}>
-            Acknowledge
-          </Button>
-        )}
-        {openHelp && openHelp.status === 'ACKNOWLEDGED' && (
+        {fsm.resumedHelp ? (
           <Button variant="quiet" pending={busy} onClick={() => onHelp('resolve')}>
-            Resolve help
+            Dismiss
           </Button>
+        ) : (
+          <>
+            {midActivityHelp && midActivityHelp.status === 'OPEN' && (
+              <Button pending={busy} onClick={() => onHelp('ack')}>
+                Acknowledge
+              </Button>
+            )}
+            {midActivityHelp && midActivityHelp.status === 'ACKNOWLEDGED' && (
+              <Button variant="quiet" pending={busy} onClick={() => onHelp('resolve')}>
+                Mark helped
+              </Button>
+            )}
+          </>
         )}
 
         {!device.currentContext && (
@@ -480,8 +502,16 @@ function ClassroomDeviceCard({
         )}
 
         {device.currentContext?.status === 'ACTIVE' && !device.releaseRequestedAt && (
-          <Button variant="secondary" pending={busy} onClick={() => onRelease(false)}>
-            End &amp; release
+          <Button
+            variant={
+              fsm.id === 'SESSION_STOPPED' || fsm.id === 'SESSION_ALL_DONE'
+                ? 'primary'
+                : 'secondary'
+            }
+            pending={busy}
+            onClick={() => onRelease(false)}
+          >
+            {fsm.id === 'SESSION_ALL_DONE' ? 'Finish & release' : 'End & release'}
           </Button>
         )}
 
@@ -543,6 +573,8 @@ function PairTabletDialog({
   const initialCountRef = useRef(pairedCount);
   const invitationStartedAtRef = useRef(Date.now());
   const activeTokenIdRef = useRef<string | undefined>(undefined);
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const lastCopyRef = useRef('');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -552,10 +584,12 @@ function PairTabletDialog({
   );
 
   const createInvitation = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setBusy(true);
     setError('');
     setLimitReached(false);
     setPairedEventDetected(false);
+    setIssued(undefined);
     invitationStartedAtRef.current = Date.now();
     const previousId = activeTokenIdRef.current;
     activeTokenIdRef.current = undefined;
@@ -564,9 +598,14 @@ function PairTabletDialog({
     }
     try {
       const next = await api.issuePairingToken({});
+      if (!mountedRef.current || seq !== requestSeqRef.current) {
+        void api.revokePairingToken(next.tokenId).catch(() => undefined);
+        return;
+      }
       activeTokenIdRef.current = next.tokenId;
       setIssued(next);
     } catch (e) {
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
       if (e instanceof ApiError && e.status === 409 && e.problem.code === 'DEVICE_LIMIT_REACHED') {
         setLimitReached(true);
         setIssued(undefined);
@@ -574,17 +613,22 @@ function PairTabletDialog({
         setError(e instanceof Error ? e.message : 'Pairing code could not be generated.');
       }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && seq === requestSeqRef.current) {
+        setBusy(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     if (pairedCount >= maxPairedDevices) {
       setLimitReached(true);
       return;
     }
     void createInvitation();
     return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       const unconsumed = activeTokenIdRef.current;
       activeTokenIdRef.current = undefined;

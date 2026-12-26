@@ -3,7 +3,14 @@ import { useState } from 'react';
 import { api } from '../../api/client';
 import { useQuery } from '../../api/useQuery';
 import { Button } from '../../components/Button';
-import { ActivityThumbnail, Identity, Notice, Panel, Popover } from '../../components/ui';
+import {
+  ActivityThumbnail,
+  Identity,
+  Notice,
+  Panel,
+  Popover,
+  SegmentedToggle,
+} from '../../components/ui';
 import { localeBadge, localeLabel } from '../shared/ActivityPresentation';
 import { QuickPreview } from './QuickPreview';
 export function Catalog() {
@@ -58,22 +65,16 @@ export function Catalog() {
           </div>
         </Popover>
       </Identity>
-      <div className="locale-filter" role="group" aria-label="Preview curriculum language">
-        {(
-          [
-            ['en', 'English (EN)'],
-            ['ms', 'Bahasa Melayu (BM)'],
-          ] as const
-        ).map(([value, label]) => (
-          <Button
-            key={value}
-            variant="quiet"
-            aria-pressed={locale === value}
-            onClick={() => switchLocale(value)}
-          >
-            {label}
-          </Button>
-        ))}
+      <div className="locale-filter">
+        <SegmentedToggle
+          ariaLabel="Preview curriculum language"
+          value={locale}
+          options={[
+            { value: 'en', label: 'English (EN)' },
+            { value: 'ms', label: 'Bahasa Melayu (BM)' },
+          ]}
+          onChange={switchLocale}
+        />
       </div>
       {result.loading && <p role="status">Loading activities…</p>}
       {result.error && (

@@ -14,4 +14,5 @@ public record HelpRequestResponseDTO(
         String reason,
         Instant requestedAt,
         Instant acknowledgedAt,
-        Instant resolvedAt) { }
+        Instant resolvedAt,
+        Instant studentResumedAt) { }

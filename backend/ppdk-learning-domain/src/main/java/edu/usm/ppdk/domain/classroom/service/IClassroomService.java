@@ -49,6 +49,7 @@ public interface IClassroomService {
     List<HelpRequestAggregate> listActiveHelpRequests(TeacherId ownerTeacherId);
     HelpRequestAggregate acknowledgeHelpRequest(TeacherId ownerTeacherId, HelpRequestId helpRequestId);
     HelpRequestAggregate resolveHelpRequestByTeacher(TeacherId ownerTeacherId, HelpRequestId helpRequestId);
+    Optional<HelpRequestAggregate> markActiveHelpRequestStudentResumed(ClassroomDeviceId deviceId);
     Optional<HelpRequestAggregate> resolveActiveHelpRequestOnDevice(ClassroomDeviceId deviceId);
     int purgeExpiredUnconsumedTokens(Duration retention, int batchSize);
     int purgeResolvedHelpRequests(Duration retention, int batchSize);

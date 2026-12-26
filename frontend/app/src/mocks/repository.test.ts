@@ -323,6 +323,7 @@ it('Classroom v2: pairs tablets, dispatches idempotently, enforces BR-38 stale a
     expect(helpRes.status).toBe(200);
     const helpCreated = await helpRes.json();
     expect(helpCreated.status).toBe('OPEN');
+    expect(helpCreated.studentResumedAt).toBeNull();
 
     const ackRes = await callAs(
       't-v2',
@@ -337,9 +338,35 @@ it('Classroom v2: pairs tablets, dispatches idempotently, enforces BR-38 stale a
     ).json();
     expect(snapshot.liveState.screen).toBe('ATTEMPT');
     expect(snapshot.openHelpRequest.status).toBe('ACKNOWLEDGED');
+    expect(snapshot.openHelpRequest.studentResumedAt).toBeNull();
     expect(snapshot.bundle.contextId).toBe(activeCtxId);
 
+    // V10 UX2-03: Student Continue learning stamps studentResumedAt without revoking teacher visibility
     expect((await callAs('k-v2-1', '/kiosk/help-request/cancel', 'POST')).status).toBe(204);
+    const snapshotResumed = await (
+      await callAs('t-v2', `/classroom/devices/${kiosk1.classroomDeviceId}/snapshot`)
+    ).json();
+    expect(snapshotResumed.openHelpRequest.helpRequestId).toBe(helpCreated.helpRequestId);
+    expect(snapshotResumed.openHelpRequest.status).toBe('ACKNOWLEDGED');
+    expect(snapshotResumed.openHelpRequest.studentResumedAt).toBeTruthy();
+
+    // Student reopens help -> clears studentResumedAt and resets to OPEN
+    const reopened = await (
+      await callAs('k-v2-1', '/kiosk/help-request', 'POST', { reason: 'attempt_pause' })
+    ).json();
+    expect(reopened.helpRequestId).toBe(helpCreated.helpRequestId);
+    expect(reopened.status).toBe('OPEN');
+    expect(reopened.reason).toBe('attempt_pause');
+    expect(reopened.studentResumedAt).toBeNull();
+
+    // Escalate to first-class session_stopped -> overwrites cleanly
+    const stopped = await (
+      await callAs('k-v2-1', '/kiosk/help-request', 'POST', { reason: 'session_stopped' })
+    ).json();
+    expect(stopped.helpRequestId).toBe(helpCreated.helpRequestId);
+    expect(stopped.status).toBe('OPEN');
+    expect(stopped.reason).toBe('session_stopped');
+    expect(stopped.studentResumedAt).toBeNull();
 
     // Teacher force-releases Tablet Alpha -> context CLOSED & tablet on Standby,
     // AND BR-41 STILL permits Tablet Alpha to upload its delayed offline attempt!

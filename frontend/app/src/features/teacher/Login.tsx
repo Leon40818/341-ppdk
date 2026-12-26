@@ -175,12 +175,14 @@ export function Login({
               </Button>
             </div>
           </form>
-          <p className="login-switch">
-            New teacher at this center? <a href="/register">Create teacher account</a>
-          </p>
-          <p className="login-switch">
-            Setting up a classroom student tablet? <a href="/pair">Pair student tablet</a>
-          </p>
+          <div className="auth-switch-group">
+            <p className="login-switch">
+              New here? <a href="/register">Create teacher account</a>
+            </p>
+            <p className="login-switch">
+              Student tablet? <a href="/pair">Pair student tablet</a>
+            </p>
+          </div>
           {__PPDK_BUILD_MODE__ === 'mock' && isMock && (
             <p className="login-footnote">
               Mock: <strong>teacher</strong> opens sample students. Other usernames start empty. Use

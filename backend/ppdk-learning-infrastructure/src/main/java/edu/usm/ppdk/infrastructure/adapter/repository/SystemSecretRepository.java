@@ -22,4 +22,9 @@ public final class SystemSecretRepository implements ISystemSecretRepository {
     public boolean insertIfAbsent(String name, String secretHash, Instant updatedAt) {
         return RepositoryCalls.run(() -> dao.insertSystemSecretIfAbsent(name, secretHash, updatedAt)) == 1;
     }
+
+    @Override
+    public void upsert(String name, String secretHash, Instant updatedAt) {
+        RepositoryCalls.run(() -> dao.upsertSystemSecret(name, secretHash, updatedAt));
+    }
 }

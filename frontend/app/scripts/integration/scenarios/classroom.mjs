@@ -352,11 +352,15 @@ export async function run(h) {
       correctSyncMs,
     });
 
-    // Break -> BREAK mirror, then finish Everyday objects -> RESULT mirror
+    // Break -> frosted BREAK mirror, then finish Everyday objects -> RESULT mirror (Done 1/2 · Next)
     await kiosk1.page.getByRole('button', { name: 'Continue', exact: true }).click();
     await kiosk1.page.getByRole('button', { name: 'Break', exact: true }).click();
+    await expect(mirror.locator('[data-mirror-overlay="ON_BREAK"]')).toBeVisible({ timeout: 2500 });
     await expect(mirror).toContainText(`${student1.alias} is taking a break`, { timeout: 2500 });
-    await kiosk1.page.getByRole('button', { name: 'Continue learning', exact: true }).click();
+    await kiosk1.page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Continue learning', exact: true })
+      .click();
     for (const [idx, answer] of ['Shoe', 'Book', 'Spoon', 'Bag'].entries()) {
       await kiosk1.page.getByRole('button', { name: answer, exact: true }).click();
       await kiosk1.page
@@ -368,8 +372,36 @@ export async function run(h) {
     ).toBeVisible();
     await expect(mirror).toContainText('Activity completed', { timeout: 2500 });
 
-    // 4. Distraction-free bilingual Ask teacher -> Top Help Alert Strip on /teacher/students -> Acknowledge -> Continue learning
-    h.step('ask_teacher_bilingual_alert_acknowledge_and_continue');
+    // UX2-07: Full-Screen Observer Switcher Bar instant keyboard switching (`]` / `[`) & `Esc` back to Classroom
+    const switcherBar = teacherPage.getByTestId('observer-switcher-bar');
+    await expect(switcherBar).toBeVisible();
+    const tSwitch = Date.now();
+    await teacherPage.keyboard.press(']');
+    await expect(teacherPage).not.toHaveURL(
+      h.options.browserOrigin + '/teacher/classroom/observe/' + tablet1.classroomDeviceId,
+      { timeout: 2000 },
+    );
+    const switchMs = Date.now() - tSwitch;
+    h.check('ObserverSwitcherBar switches tablets rapidly via ] shortcut', switchMs < 1500, {
+      switchMs,
+    });
+    await teacherPage.keyboard.press('[');
+    await expect(teacherPage).toHaveURL(
+      h.options.browserOrigin + '/teacher/classroom/observe/' + tablet1.classroomDeviceId,
+      { timeout: 2000 },
+    );
+    await teacherPage.keyboard.press('Escape');
+    await expect(teacherPage).toHaveURL(h.options.browserOrigin + '/teacher/classroom', {
+      timeout: 3000,
+    });
+
+    // UX2-06: Verify 16:10 MiniLiveCanvas on Monitor Wall cards
+    const mini1 = teacherPage.getByTestId(`mini-live-canvas-${tablet1.classroomDeviceId}`);
+    await expect(mini1).toBeVisible();
+    await expect(mini1).toHaveAttribute('data-mini-state', 'ACTIVITY_DONE');
+
+    // 4. 1-tap bilingual Ask teacher -> Top Help Alert Dock on /teacher/students -> Acknowledge -> Continue learning -> V10 Resumed persists until Dismiss
+    h.step('ask_teacher_bilingual_alert_acknowledge_resumed_and_dismiss');
     await teacherPage
       .getByRole('navigation', { name: 'Main navigation' })
       .getByRole('link', { name: 'Students', exact: true })
@@ -377,7 +409,6 @@ export async function run(h) {
     await expect(teacherPage).toHaveURL(h.options.browserOrigin + '/teacher/students');
     await kiosk2.page.getByRole('button', { name: 'Start activity', exact: true }).click();
     await expect(kiosk2.page).toHaveURL(/\/learn\/attempt\//);
-    await kiosk2.page.getByRole('button', { name: 'Break', exact: true }).click();
     const tHelpReq = Date.now();
     await kiosk2.page.getByRole('button', { name: 'Ask teacher', exact: true }).click();
 
@@ -412,9 +443,11 @@ export async function run(h) {
       },
     );
 
-    // Child taps Continue learning -> back to Question 1 & strip clears
+    // Child taps Continue learning -> back to Question 1 & V10 Resumed alert stays in blue dock until teacher clicks Dismiss
     await askCard.getByRole('button', { name: 'Continue learning', exact: true }).click();
     await expect(kiosk2.page.getByText('Question 1 of 5', { exact: true })).toBeVisible();
+    await expect(helpStrip).toContainText('Resumed learning', { timeout: 3000 });
+    await helpStrip.getByRole('button', { name: 'Dismiss', exact: true }).click();
     await expect(helpStrip).toHaveCount(0, { timeout: 3000 });
 
     // 5. Idle / Stuck amber highlight (60s threshold check; voluntary BREAK excluded)
@@ -452,13 +485,36 @@ export async function run(h) {
     });
     h.check('Real Kiosk heartbeat accepted for 65s idle state', hbRes.status === 200);
     await expect(card2).toHaveClass(/\bis-idle\b/, { timeout: 3000 });
-    await expect(card2.locator('.classroom-pill--idle')).toContainText(/^Idle 6\ds$/);
+    await expect(card2.locator('.classroom-pill--idle')).toContainText(/^Idle · 1m \d+s$/);
 
     // Voluntary BREAK must immediately clear amber Idle highlight
     await kiosk2.page.getByRole('button', { name: 'Break', exact: true }).click();
     await expect(card2).toContainText('On break', { timeout: 3000 });
     await expect(card2).not.toHaveClass(/\bis-idle\b/);
-    await kiosk2.page.getByRole('button', { name: 'Continue learning', exact: true }).click();
+
+    // Confirm Stop practice inside Break modal -> clean 2-line SessionStoppedView + Back-button lock + direct End & release (no Acknowledge/Resolve help)
+    const stopModal2 = kiosk2.page.getByRole('dialog');
+    await stopModal2.getByRole('button', { name: 'Stop practice', exact: true }).click();
+    await stopModal2.getByRole('button', { name: 'Stop practice', exact: true }).click();
+    const stoppedView2 = kiosk2.page.getByTestId('session-stopped-view');
+    await expect(stoppedView2).toBeVisible({ timeout: 5000 });
+    await expect(
+      stoppedView2.getByRole('heading', { name: 'Practice stopped', exact: true }),
+    ).toBeVisible();
+    await expect(stoppedView2).toContainText('Your teacher has been notified.');
+    await expect(stoppedView2.getByTestId('result-submission-status')).toContainText(
+      'Submitted to your teacher',
+      { timeout: 5000 },
+    );
+    await kiosk2.page.goBack();
+    await expect(stoppedView2).toBeVisible();
+    await expect(card2).toHaveAttribute('data-fsm-state', 'SESSION_STOPPED', { timeout: 4000 });
+    await expect(card2.getByRole('button', { name: 'Acknowledge' })).toHaveCount(0);
+    await expect(card2.getByRole('button', { name: /Resolve help|Mark helped/ })).toHaveCount(0);
+    await card2.getByRole('button', { name: 'End & release', exact: true }).click();
+    await expect(
+      kiosk2.page.getByRole('heading', { name: 'Tablet 2 · Ready for your teacher', exact: true }),
+    ).toBeVisible({ timeout: 8000 });
 
     // 6. Offline Kiosk attempt completion -> Teacher Force release now -> Kiosk reconnects & uploads 201 Created (BR-41)
     h.step('offline_attempt_force_release_and_br41_reconnect_upload');

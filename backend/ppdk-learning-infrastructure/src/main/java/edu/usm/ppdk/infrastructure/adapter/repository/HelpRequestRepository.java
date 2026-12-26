@@ -67,7 +67,8 @@ public final class HelpRequestRepository implements IHelpRequestRepository {
                 HelpReasonVO.parseOrDefault(p.reason()),
                 p.requestedAt(),
                 p.acknowledgedAt(),
-                p.resolvedAt());
+                p.resolvedAt(),
+                p.studentResumedAt());
     }
 
     private HelpRequestPO po(HelpRequestAggregate h) {
@@ -81,6 +82,7 @@ public final class HelpRequestRepository implements IHelpRequestRepository {
                 h.reason().wire(),
                 h.requestedAt(),
                 h.acknowledgedAt(),
-                h.resolvedAt());
+                h.resolvedAt(),
+                h.studentResumedAt());
     }
 }

@@ -684,8 +684,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel/resolve active help request when learner taps Continue learning
-         * @description PAIRED KIOSK session + CSRF required. Resolves any OPEN/ACKNOWLEDGED help request idempotently and notifies teacher SSE.
+         * Mark active help request as student-resumed when learner taps Continue learning
+         * @description PAIRED KIOSK session + CSRF required. Stamps studentResumedAt on any OPEN/ACKNOWLEDGED help request idempotently without revoking teacher visibility and notifies teacher SSE via help_updated.
          */
         post: operations["cancelKioskHelp"];
         delete?: never;
@@ -1241,7 +1241,7 @@ export interface components {
              * @default learner_button
              * @enum {string}
              */
-            reason: "learner_button" | "attempt_pause" | "plan" | "result" | "all_ended" | "recovery";
+            reason: "learner_button" | "attempt_pause" | "plan" | "result" | "all_ended" | "recovery" | "session_stopped";
         };
         LiveStageMirror: {
             selectedChoiceId: string | null;
@@ -1323,13 +1323,15 @@ export interface components {
             /** @enum {string} */
             status: "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
             /** @enum {string} */
-            reason: "learner_button" | "attempt_pause" | "plan" | "result" | "all_ended" | "recovery";
+            reason: "learner_button" | "attempt_pause" | "plan" | "result" | "all_ended" | "recovery" | "session_stopped";
             /** Format: date-time */
             requestedAt: string;
             /** Format: date-time */
             acknowledgedAt: string | null;
             /** Format: date-time */
             resolvedAt: string | null;
+            /** Format: date-time */
+            studentResumedAt: string | null;
         };
         AssignedStudentSummary: {
             /** Format: uuid */
@@ -4948,7 +4950,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Active help request resolved */
+            /** @description Active help request marked as student-resumed (or no active help request) */
             204: {
                 headers: {
                     /** @description Private API responses are never cached. */

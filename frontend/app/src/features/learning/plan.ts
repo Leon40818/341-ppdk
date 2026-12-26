@@ -11,3 +11,16 @@ export function orderedPlan(bundle: Bundle, drafts: Draft[]) {
   const next = bundle.activities.find((activity) => !consumed.has(activity.id));
   return { active, consumed, next };
 }
+
+/** Returns the terminal STOPPED draft for this context when the learner ended the entire session early. */
+export function findStoppedSessionDraft(
+  contextId: string,
+  drafts: readonly Draft[],
+): Draft | undefined {
+  return drafts.find(
+    (draft) =>
+      draft.terminal &&
+      draft.envelope.contextId === contextId &&
+      draft.envelope.endReason === 'STOPPED',
+  );
+}

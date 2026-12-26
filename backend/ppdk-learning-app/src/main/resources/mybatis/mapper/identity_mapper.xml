@@ -22,6 +22,13 @@
         VALUES (#{name}, #{secretHash}, #{updatedAt})
         ON CONFLICT (name) DO NOTHING
     </insert>
+    <insert id="upsertSystemSecret">
+        INSERT INTO system_secret (name, secret_hash, updated_at)
+        VALUES (#{name}, #{secretHash}, #{updatedAt})
+        ON CONFLICT (name) DO UPDATE
+           SET secret_hash = EXCLUDED.secret_hash,
+               updated_at = EXCLUDED.updated_at
+    </insert>
     <sql id="sessionColumns">s.id::text AS id, s.credential_hash, s.mode, s.teacher_id::text AS teacher_id,
         s.kiosk_device_id::text AS kiosk_device_id, s.csrf_secret, s.created_at, s.last_seen_at, s.expires_at, s.revoked_at</sql>
     <select id="findSession" resultType="edu.usm.ppdk.infrastructure.dao.po.BrowserSessionPO">

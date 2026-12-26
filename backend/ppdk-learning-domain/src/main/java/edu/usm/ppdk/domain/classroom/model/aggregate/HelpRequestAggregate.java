@@ -22,7 +22,8 @@ public record HelpRequestAggregate(
         HelpReasonVO reason,
         Instant requestedAt,
         Instant acknowledgedAt,
-        Instant resolvedAt) {
+        Instant resolvedAt,
+        Instant studentResumedAt) {
 
     public HelpRequestAggregate {
         Objects.requireNonNull(id);
@@ -44,7 +45,7 @@ public record HelpRequestAggregate(
     public static HelpRequestAggregate open(HelpRequestId id, ClassroomDeviceId deviceId, TeacherId ownerTeacherId,
                                             ContextId contextId, StudentId studentId, HelpReasonVO reason, Instant now) {
         return new HelpRequestAggregate(id, deviceId, ownerTeacherId, contextId, studentId,
-                HelpRequestStatusVO.OPEN, reason, now, null, null);
+                HelpRequestStatusVO.OPEN, reason, now, null, null, null);
     }
 
     public void requireOwner(TeacherId teacher) {
@@ -61,7 +62,7 @@ public record HelpRequestAggregate(
         if (status == HelpRequestStatusVO.ACKNOWLEDGED) return this;
         Instant stamp = now.isBefore(requestedAt) ? requestedAt : now;
         return new HelpRequestAggregate(id, classroomDeviceId, ownerTeacherId, contextId, studentId,
-                HelpRequestStatusVO.ACKNOWLEDGED, reason, requestedAt, stamp, null);
+                HelpRequestStatusVO.ACKNOWLEDGED, reason, requestedAt, stamp, null, studentResumedAt);
     }
 
     public HelpRequestAggregate resolve(Instant now) {
@@ -69,6 +70,54 @@ public record HelpRequestAggregate(
         Instant earliest = acknowledgedAt != null ? acknowledgedAt : requestedAt;
         Instant stamp = now.isBefore(earliest) ? earliest : now;
         return new HelpRequestAggregate(id, classroomDeviceId, ownerTeacherId, contextId, studentId,
-                HelpRequestStatusVO.RESOLVED, reason, requestedAt, acknowledgedAt, stamp);
+                HelpRequestStatusVO.RESOLVED, reason, requestedAt, acknowledgedAt, stamp, studentResumedAt);
+    }
+
+    /** Marks that the student tapped Continue learning without revoking teacher visibility (UX2-03). */
+    public HelpRequestAggregate markStudentResumed(Instant now) {
+        if (status == HelpRequestStatusVO.RESOLVED || studentResumedAt != null) return this;
+        Instant stamp = now.isBefore(requestedAt) ? requestedAt : now;
+        return new HelpRequestAggregate(id, classroomDeviceId, ownerTeacherId, contextId, studentId,
+                status, reason, requestedAt, acknowledgedAt, null, stamp);
+    }
+
+    /** Re-opens a student-resumed active ticket when the student asks for help again. */
+    public HelpRequestAggregate reopenByStudent(HelpReasonVO nextReason, Instant now) {
+        Objects.requireNonNull(nextReason);
+        if (status == HelpRequestStatusVO.RESOLVED) {
+            throw new IllegalStateException("Resolved help request cannot be reopened");
+        }
+        Instant stamp = now.isBefore(requestedAt) ? requestedAt : now;
+        return new HelpRequestAggregate(id, classroomDeviceId, ownerTeacherId, contextId, studentId,
+                HelpRequestStatusVO.OPEN, nextReason, stamp, null, null, null);
+    }
+
+    /** Escalates or overwrites an active help/resumed ticket into a first-class session_stopped alert (UX2-04). */
+    public HelpRequestAggregate escalateToStopped(Instant now) {
+        if (status == HelpRequestStatusVO.RESOLVED) {
+            throw new IllegalStateException("Resolved help request cannot be escalated to stopped");
+        }
+        if (reason == HelpReasonVO.SESSION_STOPPED && studentResumedAt == null) {
+            return this;
+        }
+        Instant stamp = now.isBefore(requestedAt) ? requestedAt : now;
+        return new HelpRequestAggregate(id, classroomDeviceId, ownerTeacherId, contextId, studentId,
+                HelpRequestStatusVO.OPEN, HelpReasonVO.SESSION_STOPPED, stamp, null, null, null);
+    }
+
+    /** Transitions an active mid-activity help/resumed ticket into a terminal all_ended completion notice. Never downgrades session_stopped. */
+    public HelpRequestAggregate escalateToAllEnded(Instant now) {
+        if (status == HelpRequestStatusVO.RESOLVED) {
+            throw new IllegalStateException("Resolved help request cannot transition to all_ended");
+        }
+        if (reason == HelpReasonVO.SESSION_STOPPED) {
+            return this;
+        }
+        if (reason == HelpReasonVO.ALL_ENDED && studentResumedAt == null) {
+            return this;
+        }
+        Instant stamp = now.isBefore(requestedAt) ? requestedAt : now;
+        return new HelpRequestAggregate(id, classroomDeviceId, ownerTeacherId, contextId, studentId,
+                HelpRequestStatusVO.OPEN, HelpReasonVO.ALL_ENDED, stamp, null, null, null);
     }
 }

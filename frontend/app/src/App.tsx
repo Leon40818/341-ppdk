@@ -85,7 +85,7 @@ export function App({ initializing = false }: { initializing?: boolean }) {
       const keys = (event as CustomEvent<string[]>).detail;
       if (!keys?.some((key) => key.startsWith('queue:'))) return;
       if (storageTimer) clearTimeout(storageTimer);
-      storageTimer = setTimeout(() => void run(), 350);
+      storageTimer = setTimeout(() => void run(), 50);
     };
     const onWake = () => {
       if (!document.hidden) void run();
